@@ -10,7 +10,7 @@ Server-side OCR (Mistral, Gemini) requires encryption keys stored in
 | --- | --- | --- |
 | **Tesseract** | _(none)_ | Browser-side only; always available, no API key needed. Runs locally in the user's browser. |
 | **Mistral** | API key | Server-side two-pass: `mistral-ocr-latest` for OCR, `mistral-small-latest` for structured extraction. |
-| **Gemini** | API key | Server-side two-pass: `gemini-3.5-flash-lite` for both OCR and structured extraction via the Google Generative Language API. |
+| **Gemini** | API key (+ optional model) | Server-side two-pass via the Google Generative Language API. Default model `gemini-3-flash-preview` for both passes; selectable in Admin Settings. |
 
 Users **cannot** choose or override the provider at import time — the admin-selected provider is
 used for all server-side OCR calls. Tesseract always runs in the browser; the cloud providers run
@@ -24,9 +24,19 @@ The second pass uses Mistral Small for better extraction fidelity; its token pri
 latency differ from the previous Ministral 3B model. Provider failures still use the
 existing heuristic fallback, so review the returned draft before saving.
 
-Upload photos with the text upright. A sideways photo may be marked upright in EXIF,
-so automatic metadata rotation cannot reliably repair it. In the cookbook evaluation,
-rotating one photo corrected an OCR fraction from ½ to ⅓. Extraction cannot reliably
+Gemini pass 1 asks the vision model to re-write the page as **structured Markdown** (title,
+yield/time line, bullet ingredients, numbered steps, labelled notes) rather than to transcribe
+verbatim: Google’s recitation filter blocks near-verbatim reproduction of copyrighted cookbook
+text, while the structured transformation passes. The pass-1 prompt also asks the model to
+mentally rotate sideways or upside-down pages and to write fractions in ASCII (`1/2`), which the
+downstream parser expects. If pass 1 is still recitation-blocked, the provider falls back to a
+single direct image(s) → JSON extraction call. The shared extraction prompt and strict schema
+are the same as Mistral’s, so the cookbook layout rules apply to Gemini too.
+
+Upload photos with the text upright when possible. A sideways photo may be marked upright in
+EXIF, so automatic metadata rotation cannot reliably repair it. Gemini’s vision pass-1 usually
+reads rotated pages correctly, but in the cookbook evaluation a sideways photo misread ⅓ as ½
+with another provider; check ingredient amounts before saving. Extraction cannot reliably
 repair incorrect source text. See [OCR evaluation](OCR-EVALUATION.md) for reproduction.
 
 Generate and configure the encryption key automatically:

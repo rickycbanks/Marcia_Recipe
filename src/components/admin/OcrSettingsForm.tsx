@@ -21,11 +21,36 @@ const MISTRAL_EXTRACTION_MODELS = [
   },
 ] as const;
 
+/** Selectable Gemini models (used for both OCR and structured extraction). */
+const GEMINI_MODELS = [
+  {
+    value: "gemini-3-flash-preview",
+    label: "Gemini 3 Flash Preview (gemini-3-flash-preview) — default",
+  },
+  {
+    value: "gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash Lite (gemini-3.5-flash-lite)",
+  },
+  {
+    value: "gemini-3.1-flash-lite",
+    label: "Gemini 3.1 Flash Lite (gemini-3.1-flash-lite)",
+  },
+  {
+    value: "gemini-flash-latest",
+    label: "Gemini Flash Latest (gemini-flash-latest)",
+  },
+  {
+    value: "gemini-flash-lite-latest",
+    label: "Gemini Flash Lite Latest (gemini-flash-lite-latest)",
+  },
+] as const;
+
 interface SanitizedConfig {
   activeProvider: OcrProvider;
   configured: Record<OcrProvider, boolean>;
   keyringAvailable: boolean;
   mistralExtractionModel: string;
+  geminiModel: string;
 }
 
 interface MistralFields {
@@ -45,6 +70,9 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
     initial.mistralExtractionModel || "mistral-small-latest",
   );
   const [gemini, setGemini] = useState<GeminiFields>({ apiKey: "" });
+  const [geminiModel, setGeminiModel] = useState(
+    initial.geminiModel || "gemini-3-flash-preview",
+  );
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,15 +86,17 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
     const patch: {
       activeProvider: OcrProvider;
       mistral?: { apiKey?: string; extractionModel: string };
-      gemini?: { apiKey: string };
+      gemini?: { apiKey?: string; model: string };
     } = { activeProvider };
 
     if (activeProvider === "mistral") {
       // Always send the model selection; the API key is only sent when a new
       // value was entered (blank retains the existing key).
       patch.mistral = { extractionModel, ...(mistral.apiKey ? { apiKey: mistral.apiKey } : {}) };
-    } else if (activeProvider === "gemini" && gemini.apiKey) {
-      patch.gemini = { apiKey: gemini.apiKey };
+    } else if (activeProvider === "gemini") {
+      // Always send the model selection; the API key is only sent when a new
+      // value was entered (blank retains the existing key).
+      patch.gemini = { model: geminiModel, ...(gemini.apiKey ? { apiKey: gemini.apiKey } : {}) };
     }
 
     const response = await fetch("/api/admin/ocr-settings", {
@@ -92,6 +122,7 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
         setConfig(body);
         setActiveProvider(body.activeProvider);
         setExtractionModel(body.mistralExtractionModel || "mistral-small-latest");
+        setGeminiModel(body.geminiModel || "gemini-3-flash-preview");
       }
     } catch {
       // Best effort — router.refresh below will re-render the server component.
@@ -191,9 +222,27 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
         <div className="flex flex-col gap-2 rounded-md border border-border p-4">
           <p className="text-sm font-medium">Gemini credentials</p>
           <p className="help-text">
-            Uses <code className="rounded bg-muted px-1">gemini-3.5-flash-lite</code> for both OCR
-            and structured extraction via the Google Generative Language API.
+            Uses the selected Gemini model for both OCR and structured extraction via the Google
+            Generative Language API. The default model is preferred: it is not blocked by
+            Google&apos;s recitation filter on longer cookbook pages.
           </p>
+          <div>
+            <label htmlFor="gemini-model" className="label">
+              Gemini model (pass 1 + pass 2)
+            </label>
+            <select
+              id="gemini-model"
+              className="input"
+              value={geminiModel}
+              onChange={(e) => setGeminiModel(e.target.value)}
+            >
+              {GEMINI_MODELS.map((model) => (
+                <option key={model.value} value={model.value}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label htmlFor="gemini-api-key" className="label">
               API Key
