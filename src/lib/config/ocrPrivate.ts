@@ -45,6 +45,22 @@ export const MISTRAL_EXTRACTION_MODELS = [
 export type MistralExtractionModel = (typeof MISTRAL_EXTRACTION_MODELS)[number];
 export const DEFAULT_MISTRAL_EXTRACTION_MODEL: MistralExtractionModel = "mistral-small-latest";
 
+/**
+ * Selectable Gemini models (used for both pass-1 OCR and pass-2 extraction).
+ * gemini-3-flash-preview is the default: unlike the *-lite variants it does not
+ * trip Google's recitation filter on longer cookbook pages when the pass-1
+ * prompt asks for structured Markdown instead of verbatim transcription.
+ */
+export const GEMINI_MODELS = [
+  "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
+] as const;
+export type GeminiModel = (typeof GEMINI_MODELS)[number];
+export const DEFAULT_GEMINI_MODEL: GeminiModel = "gemini-3-flash-preview";
+
 /** Canonical config shape — what is written on save. */
 const canonicalConfigSchema = z.object({
   activeProvider: z.enum(OCR_PROVIDERS),
@@ -57,6 +73,7 @@ const canonicalConfigSchema = z.object({
   gemini: z
     .object({
       apiKey: z.string().min(1),
+      model: z.enum(GEMINI_MODELS).optional(),
     })
     .optional(),
 });
@@ -77,7 +94,7 @@ const legacyReadSchema = z.object({
     })
     .optional(),
   gemini: z
-    .object({ apiKey: z.string().min(1) })
+    .object({ apiKey: z.string().min(1), model: z.string().optional() })
     .optional(),
   // Legacy fields — parsed but not carried forward on save
   googleDocumentAi: z.any().optional(),
@@ -90,6 +107,7 @@ export interface SanitizedOcrConfig {
   configured: Record<OcrProvider, boolean>;
   keyringAvailable: boolean;
   mistralExtractionModel: MistralExtractionModel;
+  geminiModel: GeminiModel;
 }
 
 /* -------------------------------- paths ---------------------------------- */
@@ -117,6 +135,16 @@ function resolveExtractionModel(raw: string | undefined | null): MistralExtracti
   if (raw && (MISTRAL_EXTRACTION_MODELS as readonly string[]).includes(raw)) return raw as MistralExtractionModel;
   if (raw) logger.warn("Unknown Mistral extraction model resolved to default", { model: raw });
   return DEFAULT_MISTRAL_EXTRACTION_MODEL;
+}
+
+/**
+ * Resolve a stored (possibly absent) Gemini model to a selectable one.
+ * Unknown values fall back to the default rather than breaking OCR imports.
+ */
+function resolveGeminiModel(raw: string | undefined | null): GeminiModel {
+  if (raw && (GEMINI_MODELS as readonly string[]).includes(raw)) return raw as GeminiModel;
+  if (raw) logger.warn("Unknown Gemini model resolved to default", { model: raw });
+  return DEFAULT_GEMINI_MODEL;
 }
 
 /* -------------------------------- read ----------------------------------- */
@@ -165,7 +193,12 @@ async function readEncryptedFile(): Promise<PrivateOcrConfig | null> {
             extractionModel: resolveExtractionModel(legacy.data.mistral.extractionModel),
           }
         : undefined,
-      gemini: legacy.data.gemini,
+      gemini: legacy.data.gemini
+        ? {
+            apiKey: legacy.data.gemini.apiKey,
+            model: resolveGeminiModel(legacy.data.gemini.model),
+          }
+        : undefined,
     };
   }
 
@@ -258,6 +291,7 @@ export async function getSanitizedOcrConfig(): Promise<SanitizedOcrConfig> {
     configured,
     keyringAvailable: isKeyringAvailable(),
     mistralExtractionModel: resolveExtractionModel(config.mistral?.extractionModel),
+    geminiModel: resolveGeminiModel(config.gemini?.model),
   };
 }
 
@@ -270,6 +304,7 @@ export interface MistralSecrets {
 
 export interface GeminiSecrets {
   apiKey: string;
+  model: GeminiModel;
 }
 
 export async function getMistralSecrets(): Promise<MistralSecrets | null> {
@@ -288,7 +323,9 @@ export async function getMistralSecrets(): Promise<MistralSecrets | null> {
 
 export async function getGeminiSecrets(): Promise<GeminiSecrets | null> {
   const config = await readEncryptedFile();
-  if (config?.gemini?.apiKey) return { apiKey: config.gemini.apiKey };
+  if (config?.gemini?.apiKey) {
+    return { apiKey: config.gemini.apiKey, model: resolveGeminiModel(config.gemini.model) };
+  }
   return null;
 }
 
@@ -302,7 +339,7 @@ export async function getGeminiSecrets(): Promise<GeminiSecrets | null> {
 export async function savePrivateOcrConfig(patch: {
   activeProvider?: OcrProvider;
   mistral?: { apiKey?: string; extractionModel?: MistralExtractionModel } | null;
-  gemini?: { apiKey?: string } | null;
+  gemini?: { apiKey?: string; model?: GeminiModel } | null;
 }): Promise<void> {
   const existing = await getConfigOrDefaults();
   const merged: PrivateOcrConfig = {
@@ -324,6 +361,7 @@ export async function savePrivateOcrConfig(patch: {
   if (patch.gemini !== undefined && patch.gemini !== null) {
     merged.gemini = {
       apiKey: patch.gemini.apiKey || existing.gemini?.apiKey || "",
+      model: patch.gemini.model ?? resolveGeminiModel(existing.gemini?.model),
     };
   } else {
     merged.gemini = existing.gemini;

@@ -248,6 +248,61 @@ describe("multi-page OCR (shared setup)", () => {
         Buffer.from("cake-page-2").toString("base64"),
       ]);
     });
+
+    it("falls back to one direct image(s)→JSON call with ALL pages when any page is recitation-blocked", async () => {
+      root = await mkdtemp(join(tmpdir(), "ocr-gemini-multi-recitation-"));
+      process.env.DATA_ROOT = root;
+      process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+      resetEnvCache();
+      resetKeyringCache();
+      await ensureDataRoot();
+      await savePrivateOcrConfig({
+        activeProvider: "gemini",
+        gemini: { apiKey: "test-gemini-key-123456789" },
+      });
+
+      const fetchCalls: { body: Record<string, never> }[] = [];
+      const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        fetchCalls.push({ body });
+        const hasImage = body?.contents?.[0]?.parts?.some(
+          (p: { inlineData?: unknown }) => p.inlineData,
+        );
+        const hasSchema = Boolean(body?.generationConfig?.responseSchema);
+        if (hasImage && !hasSchema) {
+          // Page 1 OK, page 2 recitation-blocked
+          const isSecondCall = fetchCalls.length === 2;
+          if (isSecondCall) {
+            return new Response(JSON.stringify({
+              candidates: [{ content: { parts: [] }, finishReason: "RECITATION" }],
+            }), { status: 200 });
+          }
+          return new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "# Cake part 1" }] }, finishReason: "STOP" }],
+          }), { status: 200 });
+        }
+        // Direct fallback: must carry BOTH page images and the extraction schema
+        const imageParts = body.contents[0].parts.filter((p: { inlineData?: unknown }) => p.inlineData);
+        expect(imageParts).toHaveLength(2);
+        expect(imageParts[0].inlineData.data).toBe(Buffer.from("cake-page-1").toString("base64"));
+        expect(imageParts[1].inlineData.data).toBe(Buffer.from("cake-page-2").toString("base64"));
+        expect(hasSchema).toBe(true);
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: structuredJson("Multi Cake") }] } }] }),
+          { status: 200 },
+        );
+      });
+
+      const result = await recognizeAndExtractWithGeminiPages(
+        [page("cake-page-1"), page("cake-page-2")],
+        fetchImpl as unknown as typeof fetch,
+      );
+
+      expect(result.status).toBe("ai-normalized");
+      expect(result.draft.title).toBe("Multi Cake");
+      // page 1 pass-1, page 2 pass-1 (blocked), direct fallback — pass 2 never ran
+      expect(fetchCalls).toHaveLength(3);
+    });
   });
 
   describe("recognizeAndExtractRecipePages limits (no-network)", () => {

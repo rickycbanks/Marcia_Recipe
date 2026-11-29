@@ -87,3 +87,48 @@ podman exec --user ricky --workdir /home/ricky/Projects/Marcia_Recipe marcia-dev
 podman exec --user ricky --workdir /home/ricky/Projects/Marcia_Recipe marcia-dev npm run typecheck
 podman exec --user ricky --workdir /home/ricky/Projects/Marcia_Recipe marcia-dev npm run lint
 ```
+
+## Google Gemini evaluation (2026-11-28)
+
+Same four fixtures, run against the live Google Generative Language API with a free-tier key.
+The pipeline was changed in three ways, all inspired by the Mistral work above:
+
+1. **Model**: default changed from `gemini-3.5-flash-lite` to `gemini-3-flash-preview` (now
+   selectable in Admin Settings). The `*-lite` models trip Google's **recitation filter** on
+   longer cookbook pages (HTTP 200, `finishReason: RECITATION`, empty output) even when the
+   prompt only asks for structured Markdown; `gemini-3-flash-preview` passes.
+2. **Pass-1 prompt**: instead of "transcribe verbatim, do not alter", it asks for a structured
+   Markdown re-write (title, yield/time line, bullet ingredients, numbered steps, labelled
+   notes), mental rotation of sideways/upside-down pages, and ASCII fractions (`1/2`). Asking
+   for verbatim transcription alone reliably triggers RECITATION; the structured transformation
+   does not. If either pass is still recitation-blocked, the provider falls back to a single
+   direct image(s) → JSON extraction call, which also passes the filter (verified live on the
+   sideways guacamole page: correct `1/3` cilantro, `ai-normalized`).
+3. **Pass-2 parity with Mistral**: LaTeX fractions are normalized before extraction, and the
+   Gemini `responseSchema` now requires every field (nullable where optional). Note Gemini's
+   schema does not support `additionalProperties`, so that cannot be enforced there.
+
+Observed live results with the new prompt on `gemini-3-flash-preview`: all four pages returned
+`STOP` with complete structured text — the upside-down tzatziki page and both sideways pages
+were read correctly (including `⅓ cup` cilantro), all 14 biscuit ingredients with the optional
+honey, handwritten additions kept inside their steps, and tips/storage captured. Pass-1 took
+roughly 6–19 s per page (1.2k prompt tokens — the API downscales the image internally, so no
+server-side resize is needed). Free-tier **429 quota errors are expected under probing**; on
+those, pass 2 degrades to the heuristic fallback by design (surfaced as a status notice), and
+the per-pass timeout was raised to 60 s because vision pass 1 can approach 30 s on large
+pages under load. These are small-sample observations, not an accuracy score or latency SLA.
+
+Reproduce (one pass over the fixtures, spaced to respect free-tier RPM — use `--delay-ms` and
+do not run other API calls concurrently):
+
+```sh
+node --import tsx scripts/benchmark-ocr-gemini.ts \
+  --key-file /path/to/gemini-key.txt \
+  --fixtures ocr_improvement_google_dev/recipeocrimprovement \
+  --out local/ocr-evaluation/gemini --delay-ms 20000
+```
+
+The script uses an isolated temporary DATA_ROOT with a throwaway keyring; it never reads or
+modifies the site's private configuration, and its outputs never contain the key. A run returns
+a failing exit code if any recipe uses heuristic fallback. Artifacts: `<fixture>--<image>.ocr.json`
+(pass 1), `.extraction.json` (pass 2 or direct fallback), `.draft.json`, and `summary.json`.

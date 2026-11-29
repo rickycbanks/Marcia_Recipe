@@ -71,8 +71,8 @@ export const IMPORT_LIMITS = {
  */
 export const OCR_LIMITS = {
   maxImageBytes: 10 * 1024 * 1024,
-  /** Per-pass timeout for cloud OCR (pass 1 or pass 2). */
-  passTimeoutMs: 30_000,
+  /** Per-pass timeout for cloud OCR (pass 1 or pass 2). Generous because vision pass 1 can take ~20s on large pages. */
+  passTimeoutMs: 60_000,
   /** Maximum text bytes sent to pass-2 structured extraction. */
   maxOcrTextBytes: 100_000,
   allowedMimeTypes: ["image/png", "image/jpeg", "image/avif"] as const,

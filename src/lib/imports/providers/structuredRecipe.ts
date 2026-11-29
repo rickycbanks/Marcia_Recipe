@@ -151,6 +151,9 @@ export function mistralExtractionSchema(): Record<string, unknown> {
  * Gemini responseSchema for pass-2 structured extraction.
  * Uses Gemini-specific type names (OBJECT, STRING, etc.) with nullable.
  * totalMinutes is included for disambiguation but is NOT persisted.
+ * Every field is required (nullable where optional) so the model cannot
+ * silently omit fields — same strictness as the Mistral schema.
+ * NOTE: Gemini's responseSchema does not support `additionalProperties`.
  */
 export function geminiExtractionSchema(): Record<string, unknown> {
   return {
@@ -172,7 +175,7 @@ export function geminiExtractionSchema(): Record<string, unknown> {
             name: { type: "STRING" },
             note: { type: "STRING", nullable: true },
           },
-          required: ["name"],
+          required: ["quantity", "unit", "name", "note"],
         },
       },
       steps: {
@@ -181,7 +184,7 @@ export function geminiExtractionSchema(): Record<string, unknown> {
       },
       notes: { type: "STRING", nullable: true },
     },
-    required: ["title", "ingredients", "steps"],
+    required: ["title", "description", "prepMinutes", "cookMinutes", "totalMinutes", "servings", "ingredients", "steps", "notes"],
   };
 }
 
