@@ -445,6 +445,18 @@ describe("extraction JSON schemas", () => {
     const props = schema.properties as Record<string, unknown>;
     expect(props.totalMinutes).toBeDefined();
   });
+
+  it("gemini schema requires every field (nullable where optional) like the mistral schema", () => {
+    const schema = geminiExtractionSchema() as {
+      required: string[];
+      properties: Record<string, { items?: { required?: string[] } }>;
+    };
+    expect(schema.required).toEqual([
+      "title", "description", "prepMinutes", "cookMinutes", "totalMinutes",
+      "servings", "ingredients", "steps", "notes",
+    ]);
+    expect(schema.properties.ingredients?.items?.required).toEqual(["quantity", "unit", "name", "note"]);
+  });
 });
 
 describe("extraction prompt", () => {
@@ -1089,6 +1101,279 @@ describe("recognizeAndExtractWithGemini (no-network)", () => {
       expect(message).not.toContain("super-secret-gemini-key");
       expect(message).not.toContain("abcdef");
     }
+  });
+
+  it("pass-1 prompt asks for orientation handling and structured Markdown", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-prompt-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const fetchCalls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      fetchCalls.push({ url: urlStr, init: init ?? {} });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const hasImage = body?.contents?.[0]?.parts?.some((p: { inlineData?: unknown }) => p.inlineData);
+      if (hasImage) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "# Cake\n- 1 cup flour\n1. Bake." }] }, finishReason: "STOP" }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: "Cake", description: null, prepMinutes: null, cookMinutes: null, totalMinutes: null,
+          servings: null, ingredients: [{ quantity: "1", unit: "cup", name: "flour", note: null }],
+          steps: ["Bake."], notes: null,
+        }) }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    await recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch);
+
+    const pass1Body = JSON.parse(String(fetchCalls[0]!.init.body));
+    const prompt: string = pass1Body.contents[0].parts[0].text;
+    expect(prompt).toContain("Transcribe");
+    // orientation handling for sideways/upside-down pages
+    expect(prompt).toMatch(/rotate/i);
+    // structured markdown output (avoids the recitation filter)
+    expect(prompt).toMatch(/Markdown/);
+    // ASCII fractions for downstream parsing
+    expect(prompt).toContain("1/2");
+    // default model
+    expect(fetchCalls[0]!.url).toContain("/models/gemini-3-flash-preview:");
+  });
+
+  it("pass-2 input normalizes LaTeX fractions before extraction", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-frac-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const pass2Bodies: string[] = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const hasImage = body?.contents?.[0]?.parts?.some((p: { inlineData?: unknown }) => p.inlineData);
+      if (hasImage) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "# Cake\n- \\frac{1}{2} cup flour\n- 1 \\(1 / 4\\) tsp salt\n1. Bake." }] }, finishReason: "STOP" }],
+        }), { status: 200 });
+      }
+      pass2Bodies.push(String(init?.body));
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: "Cake", description: null, prepMinutes: null, cookMinutes: null, totalMinutes: null,
+          servings: null, ingredients: [{ quantity: "1/2", unit: "cup", name: "flour", note: null }],
+          steps: ["Bake."], notes: null,
+        }) }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    const result = await recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch);
+    expect(result.status).toBe("ai-normalized");
+    expect(pass2Bodies).toHaveLength(1);
+    expect(pass2Bodies[0]).toContain("1/2 cup flour");
+    expect(pass2Bodies[0]).toContain("1/4 tsp salt");
+    expect(pass2Bodies[0]).not.toContain("\\frac");
+  });
+
+  it("uses the configured Gemini model in the request URL", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-model-url-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789", model: "gemini-3.5-flash-lite" },
+    });
+
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      urls.push(urlStr);
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const hasImage = body?.contents?.[0]?.parts?.some((p: { inlineData?: unknown }) => p.inlineData);
+      if (hasImage) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "# Cake\n- 1 cup flour\n1. Bake." }] }, finishReason: "STOP" }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: "Cake", description: null, prepMinutes: null, cookMinutes: null, totalMinutes: null,
+          servings: null, ingredients: [{ quantity: "1", unit: "cup", name: "flour", note: null }],
+          steps: ["Bake."], notes: null,
+        }) }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    await recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) expect(url).toContain("/models/gemini-3.5-flash-lite:");
+  });
+
+  it("falls back to direct image→JSON extraction when pass-1 is recitation-blocked", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-recitation-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const fetchCalls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      fetchCalls.push({ url: urlStr, init: init ?? {} });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const hasImage = body?.contents?.[0]?.parts?.some((p: { inlineData?: unknown }) => p.inlineData);
+      const hasSchema = Boolean(body?.generationConfig?.responseSchema);
+      if (hasImage && !hasSchema) {
+        // Pass 1: recitation block — HTTP 200, finishReason RECITATION, no text
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [] }, finishReason: "RECITATION" }],
+        }), { status: 200 });
+      }
+      // Direct fallback: image(s) + responseSchema → structured JSON
+      expect(hasImage).toBe(true);
+      expect(hasSchema).toBe(true);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: "Blocked Recipe", description: null, prepMinutes: 10, cookMinutes: 20, totalMinutes: null,
+          servings: 4, ingredients: [{ quantity: "2", unit: "cups", name: "flour", note: null }],
+          steps: ["Mix.", "Bake."], notes: "A note.",
+        }) }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    const result = await recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch);
+
+    expect(result.status).toBe("ai-normalized");
+    expect(result.draft.title).toBe("Blocked Recipe");
+    expect(result.draft.servings).toBe(4);
+    expect(result.draft.ingredients).toHaveLength(1);
+    // Pass 1 + direct fallback = 2 calls; pass 2 never ran
+    expect(fetchCalls).toHaveLength(2);
+    const fallbackBody = JSON.parse(String(fetchCalls[1]!.init.body));
+    expect(fallbackBody.generationConfig.responseMimeType).toBe("application/json");
+    expect(fallbackBody.generationConfig.responseSchema).toBeDefined();
+    expect(fallbackBody.contents[0].parts.some((p: { inlineData?: unknown }) => p.inlineData)).toBe(true);
+  });
+
+  it("throws UPSTREAM_FETCH when both pass-1 and direct extraction are recitation-blocked", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-recitation-fail-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [] }, finishReason: "RECITATION" }],
+      }), { status: 200 });
+    });
+
+    await expect(
+      recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch),
+    ).rejects.toMatchObject({ code: "UPSTREAM_FETCH" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to direct image→JSON when pass-2 (not pass-1) is recitation-blocked", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-recitation-p2-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const fetchCalls: { init: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ init: init ?? {} });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const hasImage = body?.contents?.[0]?.parts?.some((p: { inlineData?: unknown }) => p.inlineData);
+      const hasSchema = Boolean(body?.generationConfig?.responseSchema);
+      if (hasImage && !hasSchema) {
+        // Pass 1 succeeds with text
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "# Cake\n- 1 cup flour\n1. Bake." }] }, finishReason: "STOP" }],
+        }), { status: 200 });
+      }
+      if (!hasImage && hasSchema) {
+        // Pass 2 is recitation-blocked
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [] }, finishReason: "RECITATION" }],
+        }), { status: 200 });
+      }
+      // Direct fallback: image + schema → JSON
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: "Direct Cake", description: null, prepMinutes: null, cookMinutes: null, totalMinutes: null,
+          servings: null, ingredients: [{ quantity: "1", unit: "cup", name: "flour", note: null }],
+          steps: ["Bake."], notes: null,
+        }) }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    const result = await recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch);
+
+    expect(result.status).toBe("ai-normalized");
+    expect(result.draft.title).toBe("Direct Cake");
+    // pass 1 + pass 2 (blocked) + direct fallback = 3 calls
+    expect(fetchCalls).toHaveLength(3);
+    const fallbackBody = JSON.parse(String(fetchCalls[2]!.init.body));
+    expect(fallbackBody.generationConfig.responseSchema).toBeDefined();
+    expect(fallbackBody.contents[0].parts.some((p: { inlineData?: unknown }) => p.inlineData)).toBe(true);
+  });
+
+  it("treats empty pass-1 output with STOP as an upstream failure (no direct fallback)", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-empty-stop-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "test-gemini-key-123456789" },
+    });
+
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "   " }] }, finishReason: "STOP" }],
+      }), { status: 200 });
+    });
+
+    await expect(
+      recognizeAndExtractWithGemini(Buffer.from("fake-image"), "image/png", fetchImpl as unknown as typeof fetch),
+    ).rejects.toMatchObject({ code: "UPSTREAM_FETCH" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
 

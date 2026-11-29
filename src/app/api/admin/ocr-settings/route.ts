@@ -3,6 +3,7 @@ import { apiHandler, jsonOk, parseBody } from "@/lib/api";
 import { audit } from "@/lib/audit/log";
 import { requireOwner } from "@/lib/authorization/guards";
 import {
+  GEMINI_MODELS,
   MISTRAL_EXTRACTION_MODELS,
   getSanitizedOcrConfig,
   savePrivateOcrConfig,
@@ -26,6 +27,7 @@ const patchSchema = z.object({
   gemini: z
     .object({
       apiKey: z.string().optional(),
+      model: z.enum(GEMINI_MODELS).optional(),
     })
     .optional()
     .nullable(),

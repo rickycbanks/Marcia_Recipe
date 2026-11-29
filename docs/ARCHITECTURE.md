@@ -285,7 +285,7 @@ stored in encrypted form at `config/ocr.private.json`. The selection flow:
 | --- | --- | --- |
 | **Tesseract** | Browser-side (Tesseract.js) | Single-pass: image → text (no API key, no server round-trip). Always available. |
 | **Mistral** | Server-side two-pass | Pass 1: `mistral-ocr-latest` OCR endpoint → markdown. Pass 2: `mistral-small-latest` Chat Completions with strict JSON Schema → structured recipe JSON. |
-| **Gemini** | Server-side two-pass | Pass 1: `gemini-3.5-flash-lite` vision/text → transcription markdown. Pass 2: same model → structured recipe JSON via the Google Generative Language REST API. |
+| **Gemini** | Server-side two-pass | Pass 1: admin-selected model (default `gemini-3-flash-preview`) vision → structured-Markdown transcription (orientation-aware, ASCII fractions; structured output avoids Google's recitation filter, with a direct image(s)→JSON fallback if pass 1 is blocked). Pass 2: same model → structured recipe JSON via the Google Generative Language REST API. |
 
 Cloud providers perform two sequential passes: first OCR the image to text, then extract structured
 recipe data (title, description, times, servings, ingredients with quantities/units, steps, notes).

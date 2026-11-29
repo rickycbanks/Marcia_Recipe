@@ -160,6 +160,8 @@ describe("ocrCrypto", () => {
 /* -------------------------------------------------------------------------- */
 
 import {
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODELS,
   getEffectiveOcrProvider,
   getSanitizedOcrConfig,
   savePrivateOcrConfig,
@@ -530,6 +532,89 @@ describe("getGeminiSecrets", () => {
     });
     const secrets = await getGeminiSecrets();
     expect(secrets?.apiKey).toBe("gemini-test-key-12345");
+  });
+});
+
+describe("Gemini model selection", () => {
+  it("defaults to gemini-3-flash-preview when no model is saved", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-model-default-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "gemini-test-key-12345" },
+    });
+    const secrets = await getGeminiSecrets();
+    expect(secrets?.model).toBe(DEFAULT_GEMINI_MODEL);
+    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3-flash-preview");
+    const sanitized = await getSanitizedOcrConfig();
+    expect(sanitized.geminiModel).toBe("gemini-3-flash-preview");
+  });
+
+  it("saves and resolves a selected Gemini model", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-model-save-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "gemini-test-key-12345", model: "gemini-3.5-flash-lite" },
+    });
+    const secrets = await getGeminiSecrets();
+    expect(secrets?.model).toBe("gemini-3.5-flash-lite");
+    expect(secrets?.apiKey).toBe("gemini-test-key-12345");
+    expect((GEMINI_MODELS as readonly string[])).toContain("gemini-3.5-flash-lite");
+    const sanitized = await getSanitizedOcrConfig();
+    expect(sanitized.geminiModel).toBe("gemini-3.5-flash-lite");
+  });
+
+  it("retains the API key when switching only the model", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-model-switch-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+    await savePrivateOcrConfig({
+      activeProvider: "gemini",
+      gemini: { apiKey: "kept-gemini-key-12345", model: "gemini-3-flash-preview" },
+    });
+    await savePrivateOcrConfig({
+      gemini: { model: "gemini-flash-lite-latest" },
+    });
+    const secrets = await getGeminiSecrets();
+    expect(secrets?.apiKey).toBe("kept-gemini-key-12345");
+    expect(secrets?.model).toBe("gemini-flash-lite-latest");
+  });
+
+  it("resolves an unknown stored model to the default", async () => {
+    root = await mkdtemp(join(tmpdir(), "ocr-gemini-model-unknown-"));
+    process.env.DATA_ROOT = root;
+    process.env.PRIVATE_CONFIG_KEYRING = makeKeyringEnv();
+    resetEnvCache();
+    resetKeyringCache();
+    await ensureDataRoot();
+
+    const { writeFile } = await import("node:fs/promises");
+    const { join: pathJoin } = await import("node:path");
+    const envelope = encrypt(
+      JSON.stringify({
+        activeProvider: "gemini",
+        gemini: { apiKey: "stored-gemini-key-1234", model: "some-retired-model" },
+      }),
+    );
+    await writeFile(pathJoin(root, "config", "ocr.private.json"), envelope, "utf8");
+
+    const secrets = await getGeminiSecrets();
+    expect(secrets?.model).toBe("gemini-3-flash-preview");
+    expect(secrets?.apiKey).toBe("stored-gemini-key-1234");
+    const sanitized = await getSanitizedOcrConfig();
+    expect(sanitized.geminiModel).toBe("gemini-3-flash-preview");
   });
 });
 
