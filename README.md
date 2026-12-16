@@ -98,4 +98,4 @@ the full guide.
 
 ## License
 
-UNLICENSED — private, self-hosted software.
+AGPL-3.0 — see [LICENSE](LICENSE).
