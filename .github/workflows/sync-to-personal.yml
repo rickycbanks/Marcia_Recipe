@@ -61,7 +61,7 @@ jobs:
             unresolved=0
             for f in $(git diff --name-only --diff-filter=U); do
               case "$f" in
-                docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts)
+                docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts|scripts/sync-sites.sh|.github/workflows/sync-*.yml)
                   echo "Conflict in site-owned $f — keeping Personal version"
                   git checkout --ours -- "$f" 2>/dev/null && git add "$f" || git rm -q -f "$f"
                   ;;

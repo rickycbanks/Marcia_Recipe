@@ -27,7 +27,7 @@ declare -A SRC=(
 
 owned() {
   case "$1" in
-    docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts) return 0 ;;
+    docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts|scripts/sync-sites.sh|.github/workflows/sync-*.yml) return 0 ;;
     *) return 1 ;;
   esac
 }
