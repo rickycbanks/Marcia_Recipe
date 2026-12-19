@@ -1,0 +1,94 @@
+name: Sync to Personal
+
+# Merges upstream `main` into Marcia_Recipe_Personal:main — only after a manual
+# approval. The job runs in the `personal-release` environment, which requires the
+# repo owner to approve before any step executes; rejecting (or ignoring) the run
+# leaves Personal untouched. The push (SYNC_TOKEN PAT) triggers Deploy Personal there.
+# Development happens only in this repo (Marcia_Recipe); Personal is downstream.
+# Site-owned files are kept from Personal; shared-file conflicts fail the job for
+# manual resolution via scripts/sync-sites.sh.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-personal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment: personal-release
+    steps:
+      - name: Check out Personal repo
+        uses: actions/checkout@v4
+        with:
+          repository: rickycbanks/Marcia_Recipe_Personal
+          ref: main
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+          path: personal
+
+      - name: Check out upstream (main)
+        uses: actions/checkout@v4
+        with:
+          repository: rickycbanks/Marcia_Recipe
+          ref: main
+          fetch-depth: 0
+          path: upstream
+
+      - name: Merge main into Personal main and push
+        working-directory: personal
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$GITHUB_WORKSPACE/upstream"
+          git fetch upstream main
+          premerge="$(git rev-parse HEAD)"
+
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Personal main already contains upstream main — nothing to sync."
+            exit 0
+          fi
+
+          if ! git merge --no-edit --allow-unrelated-histories upstream/main; then
+            unresolved=0
+            for f in $(git diff --name-only --diff-filter=U); do
+              case "$f" in
+                docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts)
+                  echo "Conflict in site-owned $f — keeping Personal version"
+                  git checkout --ours -- "$f" 2>/dev/null && git add "$f" || git rm -q -f "$f"
+                  ;;
+                *)
+                  echo "::error::Shared-file conflict needs manual resolution: $f"
+                  unresolved=1
+                  ;;
+              esac
+            done
+            if [ "$unresolved" -eq 1 ]; then
+              echo "Resolve locally with scripts/sync-sites.sh personal, then re-run this workflow."
+              exit 1
+            fi
+            git commit --no-edit
+          fi
+
+          # Upstream-only files must never land in Personal; Personal's own BRANCHES.md wins.
+          git rm -q -f --ignore-unmatch \
+            .github/workflows/sync-to-demo.yml \
+            .github/workflows/sync-to-personal.yml \
+            scripts/sync-sites.sh || true
+          if git cat-file -e "$premerge:docs/BRANCHES.md" 2>/dev/null; then
+            git checkout "$premerge" -- docs/BRANCHES.md
+          fi
+          if ! git diff --cached --quiet; then
+            git commit --amend --no-edit
+          fi
+
+          git push origin main
+          echo "Synced main ($(git rev-parse --short upstream/main)) into Personal main."
