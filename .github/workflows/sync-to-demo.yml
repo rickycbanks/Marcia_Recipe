@@ -1,0 +1,91 @@
+name: Sync to Demo
+
+# Merges upstream `develop` into Marcia_Recipe_Demo:main. Development happens only
+# in this repo (Marcia_Recipe); Demo is a downstream deploy target. The push to
+# Demo (made with the SYNC_TOKEN PAT, not GITHUB_TOKEN) triggers Deploy Demo there.
+# Site-owned files (workflows, docs/BRANCHES.md, demo seed) are kept from Demo;
+# conflicts in shared files fail the job for manual resolution via scripts/sync-sites.sh.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-demo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Demo repo
+        uses: actions/checkout@v4
+        with:
+          repository: rickycbanks/Marcia_Recipe_Demo
+          ref: main
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+          path: demo
+
+      - name: Check out upstream (develop)
+        uses: actions/checkout@v4
+        with:
+          repository: rickycbanks/Marcia_Recipe
+          ref: develop
+          fetch-depth: 0
+          path: upstream
+
+      - name: Merge develop into Demo main and push
+        working-directory: demo
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$GITHUB_WORKSPACE/upstream"
+          git fetch upstream develop
+          premerge="$(git rev-parse HEAD)"
+
+          if git merge-base --is-ancestor upstream/develop HEAD; then
+            echo "Demo main already contains develop — nothing to sync."
+            exit 0
+          fi
+
+          if ! git merge --no-edit --allow-unrelated-histories upstream/develop; then
+            unresolved=0
+            for f in $(git diff --name-only --diff-filter=U); do
+              case "$f" in
+                docs/BRANCHES.md|.github/workflows/*|scripts/demo-seed/*|scripts/*demo-seed*.ts|tests/unit/demo-seed.test.ts|scripts/sync-sites.sh|.github/workflows/sync-*.yml)
+                  echo "Conflict in site-owned $f — keeping Demo version"
+                  git checkout --ours -- "$f" 2>/dev/null && git add "$f" || git rm -q -f "$f"
+                  ;;
+                *)
+                  echo "::error::Shared-file conflict needs manual resolution: $f"
+                  unresolved=1
+                  ;;
+              esac
+            done
+            if [ "$unresolved" -eq 1 ]; then
+              echo "Resolve locally with scripts/sync-sites.sh demo, then re-run this workflow."
+              exit 1
+            fi
+            git commit --no-edit
+          fi
+
+          # Upstream-only files must never land in Demo; Demo's own BRANCHES.md wins.
+          git rm -q -f --ignore-unmatch \
+            .github/workflows/sync-to-demo.yml \
+            .github/workflows/sync-to-personal.yml \
+            scripts/sync-sites.sh || true
+          if git cat-file -e "$premerge:docs/BRANCHES.md" 2>/dev/null; then
+            git checkout "$premerge" -- docs/BRANCHES.md
+          fi
+          if ! git diff --cached --quiet; then
+            git commit --amend --no-edit
+          fi
+
+          git push origin main
+          echo "Synced develop ($(git rev-parse --short upstream/develop)) into Demo main."
