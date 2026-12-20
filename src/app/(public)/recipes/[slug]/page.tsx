@@ -73,6 +73,14 @@ export default async function RecipeDetailPage({ params }: Props) {
                 Edit
               </Link>
             ) : null}
+            <Link
+              href={`/recipes/${recipe.slug}/print`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary shrink-0"
+            >
+              Print view
+            </Link>
             <a href={`/api/recipes/${recipe.id}/export`} className="btn-secondary shrink-0">
               Export
             </a>
