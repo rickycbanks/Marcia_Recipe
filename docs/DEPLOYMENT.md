@@ -25,7 +25,7 @@ Oracle Cloud's Always Free tier, see [`ORACLE_CLOUD.md`](ORACLE_CLOUD.md).**
 | `SETUP_TOKEN` | prod | One-time token for first-run owner setup |
 | `APP_ORIGIN` | prod | Public origin, e.g. `https://recipes.example.com` |
 | `MISTRAL_API_KEY` | optional | Legacy fallback for Mistral OCR when no private OCR config exists; not the primary setup path |
-| `PRIVATE_CONFIG_KEYRING` | optional | Encryption key for cloud OCR credentials; required to save Mistral or Gemini credentials. Without it, only browser-local Tesseract OCR is available. See [`OCR-SETUP.md`](OCR-SETUP.md). |
+| `PRIVATE_CONFIG_KEYRING` | optional | Encryption key for cloud OCR credentials; required to save Mistral, Gemini, OpenRouter, or custom endpoint credentials. Without it, only browser-local Tesseract OCR is available. See [`OCR-SETUP.md`](OCR-SETUP.md). |
 
 Generate secrets with:
 

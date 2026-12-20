@@ -22,7 +22,7 @@ the project.
 | Validation | **Zod 4** | Every persisted and submitted document is validated. Schemas are the single source of truth for shapes. |
 | Image processing | **Sharp** | Fast native image decode, resize, and WebP conversion. Server-external package so it stays out of the bundle. |
 | Search | **Fuse.js** | Browser-side fuzzy search over a per-request index. No search server needed at this scale. |
-| OCR | **Tesseract.js** (browser) + **Mistral**, **Gemini** (server) | Tesseract runs client-side with no API key; Mistral and Gemini are server-side two-pass pipelines (OCR → structured extraction), configured via encrypted private config (`config/ocr.private.json`). Admin selects the site-wide provider; users cannot override. |
+| OCR | **Tesseract.js** (browser) + **Mistral**, **Gemini**, **OpenRouter**, **custom OpenAI-compatible endpoint** (server) | Tesseract runs client-side with no API key; server providers are two-pass pipelines (OCR → structured extraction), configured via encrypted private config (`config/ocr.private.json`). Admin selects the site-wide provider; users cannot override. |
 | PWA | **Serwist** | Modern service-worker toolkit for Next.js. Precaches only the static shell. |
 | Locking | **proper-lockfile** | Cross-process filesystem locks — essential because backups must block writes briefly. |
 | Tests | **Vitest** (unit) + **Playwright** (e2e) | Vitest for storage/auth logic; Playwright for browser smoke tests. |
@@ -286,6 +286,8 @@ stored in encrypted form at `config/ocr.private.json`. The selection flow:
 | **Tesseract** | Browser-side (Tesseract.js) | Single-pass: image → text (no API key, no server round-trip). Always available. |
 | **Mistral** | Server-side two-pass | Pass 1: `mistral-ocr-latest` OCR endpoint → markdown. Pass 2: `mistral-small-latest` Chat Completions with strict JSON Schema → structured recipe JSON. |
 | **Gemini** | Server-side two-pass | Pass 1: admin-selected model (default `gemini-3-flash-preview`) vision → structured-Markdown transcription (orientation-aware, ASCII fractions; structured output avoids Google's recitation filter, with a direct image(s)→JSON fallback if pass 1 is blocked). Pass 2: same model → structured recipe JSON via the Google Generative Language REST API. |
+| **OpenRouter** | Server-side two-pass | Pass 1: admin-selected vision-capable OpenRouter model (default `google/gemini-2.5-flash`) receives the page image via Chat Completions → structured Markdown. Pass 2: same model extracts structured recipe JSON with strict JSON Schema (retried once without `response_format` if the model rejects it), via `https://openrouter.ai/api/v1`. |
+| **Custom** | Server-side two-pass | Owner-configured OpenAI-compatible Chat Completions endpoint (`<base URL>/chat/completions`), e.g. Ollama (`http://localhost:11434/v1`) or LM Studio (`http://localhost:1234/v1`). Same two-pass prompts/schema as OpenRouter. Base URL validated/normalized: `http://` only for loopback/private hosts, `https://` required for public hosts. API key optional (local servers). |
 
 Cloud providers perform two sequential passes: first OCR the image to text, then extract structured
 recipe data (title, description, times, servings, ingredients with quantities/units, steps, notes).
@@ -305,7 +307,16 @@ the owner saves a new selection. On save, only canonical provider fields are wri
 Cloud provider credentials are stored in the encrypted private config. Without `PRIVATE_CONFIG_KEYRING`
 the module cannot read or write encrypted config, and only browser-local Tesseract is available. When
 no private config exists and `MISTRAL_API_KEY` is set, Mistral is used as a legacy fallback (env key
-only, not encrypted).
+only, not encrypted). OpenRouter stores its API key and model in the encrypted config; the custom
+provider stores its base URL, optional API key, and model there too.
+
+**Custom endpoint security exception.** Unlike URL imports, the custom OCR provider does not use
+`ssrfSafeFetch`: local AI servers live on loopback/private addresses that SSRF protection
+deliberately blocks. The custom provider uses plain `fetch` against the owner-configured endpoint
+with per-pass timeouts and a response-size cap, and re-validates/normalizes the base URL on save
+and before each request. Plain `http://` is rejected for public hosts (loopback/private hosts only).
+`ssrfSafeFetch` itself is unchanged and still guards all URL imports. See
+[`OCR-SETUP.md`](OCR-SETUP.md) for the full tradeoff.
 
 The extraction prompt and JSON schemas are fixed server-side. The prompt instructs the model to
 extract only source-supported information, preserve ingredients/steps, use null for unknown values,
@@ -332,7 +343,8 @@ existing encrypted data can still be decrypted with the previous key.
 only for JWT signing.
 
 **Admin API**: The GET `/api/admin/ocr-settings` endpoint returns a sanitized view — configured
-provider booleans and keyring availability status. Secrets (API keys) are **never** exposed.
+provider booleans and keyring availability status. Secrets (API keys, custom base URL) are **never**
+exposed.
 The PATCH endpoint writes the encrypted envelope atomically (temp file → rename). Legacy provider
 fields (Google Document AI, Veryfi) are silently discarded on save.
 

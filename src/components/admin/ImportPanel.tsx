@@ -14,7 +14,7 @@ import type { StagedMediaItem } from "./StagedMediaManager";
  *   multi-page recipe scan can be arranged before recognition runs.
  */
 
-export type OcrProvider = "tesseract" | "mistral" | "gemini";
+export type OcrProvider = "tesseract" | "mistral" | "gemini" | "openrouter" | "custom";
 
 export interface ImportedDraft {
   title: string;

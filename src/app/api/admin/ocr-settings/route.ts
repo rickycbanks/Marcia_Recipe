@@ -5,6 +5,7 @@ import { requireOwner } from "@/lib/authorization/guards";
 import {
   GEMINI_MODELS,
   MISTRAL_EXTRACTION_MODELS,
+  OCR_PROVIDERS,
   getSanitizedOcrConfig,
   savePrivateOcrConfig,
 } from "@/lib/config/ocrPrivate";
@@ -12,8 +13,6 @@ import { withWriteLock } from "@/lib/storage/lock";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const OCR_PROVIDERS = ["tesseract", "mistral", "gemini"] as const;
 
 const patchSchema = z.object({
   activeProvider: z.enum(OCR_PROVIDERS).optional(),
@@ -28,6 +27,21 @@ const patchSchema = z.object({
     .object({
       apiKey: z.string().optional(),
       model: z.enum(GEMINI_MODELS).optional(),
+    })
+    .optional()
+    .nullable(),
+  openrouter: z
+    .object({
+      apiKey: z.string().optional(),
+      model: z.string().optional(),
+    })
+    .optional()
+    .nullable(),
+  custom: z
+    .object({
+      baseUrl: z.string().optional(),
+      apiKey: z.string().optional(),
+      model: z.string().optional(),
     })
     .optional()
     .nullable(),

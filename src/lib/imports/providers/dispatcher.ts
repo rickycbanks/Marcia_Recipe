@@ -3,7 +3,8 @@
  * based on the site-wide admin configuration. Never exposes provider secrets
  * in error messages, logs, or return values.
  *
- * Cloud providers (Mistral, Gemini) use a two-pass pipeline:
+ * Cloud providers (Mistral, Gemini, OpenRouter, custom OpenAI-compatible
+ * endpoint) use a two-pass pipeline:
  *   Pass 1: image → OCR text
  *   Pass 2: OCR text → structured recipe JSON
  * The structured result is converted to a RecipeDraft and validated.
@@ -17,6 +18,8 @@ import {
 } from "@/lib/config/ocrPrivate";
 import { recognizeAndExtractWithMistralPages } from "./mistral";
 import { recognizeAndExtractWithGeminiPages } from "./gemini";
+import { recognizeAndExtractWithOpenRouterPages } from "./openrouter";
+import { recognizeAndExtractWithCustomPages } from "./custom";
 import { validateOcrPageImages, type OcrPageImage } from "./pageImage";
 import { OCR_LIMITS } from "@/lib/validation/constants";
 import type { ExtractionResult } from "./structuredRecipe";
@@ -57,6 +60,10 @@ export async function recognizeAndExtractRecipePages(
       return recognizeAndExtractWithMistralPages(images, options.fetchImpl);
     case "gemini":
       return recognizeAndExtractWithGeminiPages(images, options.fetchImpl);
+    case "openrouter":
+      return recognizeAndExtractWithOpenRouterPages(images, options.fetchImpl);
+    case "custom":
+      return recognizeAndExtractWithCustomPages(images, options.fetchImpl);
     default:
       throw badRequest(`Unsupported OCR provider: ${provider}`);
   }
@@ -117,6 +124,16 @@ export async function recognizeImage(
       // this legacy path is only used for text-only routes, so throw.
       throw badRequest(
         "Use the two-pass extraction endpoint for Gemini OCR.",
+      );
+    }
+    case "openrouter": {
+      throw badRequest(
+        "Use the two-pass extraction endpoint for OpenRouter OCR.",
+      );
+    }
+    case "custom": {
+      throw badRequest(
+        "Use the two-pass extraction endpoint for custom OCR.",
       );
     }
     default:

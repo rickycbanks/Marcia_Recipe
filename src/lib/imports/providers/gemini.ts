@@ -25,6 +25,7 @@ import { getGeminiSecrets, type GeminiSecrets } from "@/lib/config/ocrPrivate";
 import { OCR_LIMITS } from "@/lib/validation/constants";
 import {
   EXTRACTION_USER_PROMPT_PREFIX,
+  OCR_PAGE_TO_MARKDOWN_PROMPT,
   SYSTEM_PROMPT,
   geminiExtractionSchema,
   type ExtractionResult,
@@ -33,20 +34,6 @@ import { normalizeLatexFractions, parseRecipeText } from "@/lib/imports/ocr";
 import { validateOcrPageImages, type OcrPageImage } from "./pageImage";
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
-
-const PASS1_INSTRUCTION = [
-  "Transcribe the recipe in this photo into structured Markdown.",
-  "First determine the text orientation: if the page is sideways or upside down, mentally rotate it so the text reads left-to-right, and transcribe as if it were upright. Do not mention the rotation in your output.",
-  "",
-  "Re-type the recipe as clean Markdown:",
-  "- The recipe title as a # heading.",
-  "- The yield and time line(s) exactly as written (for example: Makes 5 biscuits | Prep Time: 15 minutes | Cook Time: 29 minutes | Total Time: 44 minutes).",
-  "- Each ingredient on its own bullet line, keeping the exact quantity, unit, and wording. Write fractions in ASCII form (1/2, 1/3, 1 1/2).",
-  "- Each instruction step or paragraph as its own numbered line. Keep handwritten additions inside the step they annotate.",
-  "- Tips, serving suggestions, storage, and any other notes as their own labelled lines, copied faithfully.",
-  "",
-  "Keep every word of the recipe content; only the formatting changes. Do not summarize, skip, or invent anything. Exclude page numbers, photos, icons, and fragments of neighboring recipes. Output only the Markdown — no commentary.",
-].join("\n");
 
 /** Pass-1 was blocked by Google's recitation filter (or returned no text with a non-STOP finish). */
 export class GeminiRecitationError extends Error {
@@ -149,7 +136,7 @@ async function passOne(
       {
         role: "user",
         parts: [
-          { text: PASS1_INSTRUCTION },
+          { text: OCR_PAGE_TO_MARKDOWN_PROMPT },
           { inlineData: { mimeType, data: imageBuffer.toString("base64") } },
         ],
       },
