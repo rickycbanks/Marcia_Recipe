@@ -75,6 +75,8 @@ export const OCR_LIMITS = {
   passTimeoutMs: 60_000,
   /** Maximum text bytes sent to pass-2 structured extraction. */
   maxOcrTextBytes: 100_000,
+  /** Maximum response body bytes accepted from a cloud/custom OCR provider. */
+  maxResponseBytes: 2 * 1024 * 1024,
   allowedMimeTypes: ["image/png", "image/jpeg", "image/avif"] as const,
   /** Maximum images in one multi-page OCR request (recipe books span a few pages). */
   maxPages: 6,

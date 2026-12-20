@@ -3,7 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-type OcrProvider = "tesseract" | "mistral" | "gemini";
+type OcrProvider = "tesseract" | "mistral" | "gemini" | "openrouter" | "custom";
+
+/** Keep in sync with DEFAULT_OPENROUTER_MODEL in src/lib/config/ocrPrivate.ts. */
+const DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
 
 /** Selectable Mistral pass-2 (structured extraction) models. */
 const MISTRAL_EXTRACTION_MODELS = [
@@ -61,6 +64,17 @@ interface GeminiFields {
   apiKey: string;
 }
 
+interface OpenRouterFields {
+  apiKey: string;
+  model: string;
+}
+
+interface CustomFields {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
   const router = useRouter();
   const [config, setConfig] = useState<SanitizedConfig>(initial);
@@ -73,6 +87,8 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
   const [geminiModel, setGeminiModel] = useState(
     initial.geminiModel || "gemini-3-flash-preview",
   );
+  const [openrouter, setOpenRouter] = useState<OpenRouterFields>({ apiKey: "", model: "" });
+  const [custom, setCustom] = useState<CustomFields>({ baseUrl: "", apiKey: "", model: "" });
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +103,8 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
       activeProvider: OcrProvider;
       mistral?: { apiKey?: string; extractionModel: string };
       gemini?: { apiKey?: string; model: string };
+      openrouter?: { apiKey?: string; model?: string };
+      custom?: { baseUrl?: string; apiKey?: string; model?: string };
     } = { activeProvider };
 
     if (activeProvider === "mistral") {
@@ -97,6 +115,19 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
       // Always send the model selection; the API key is only sent when a new
       // value was entered (blank retains the existing key).
       patch.gemini = { model: geminiModel, ...(gemini.apiKey ? { apiKey: gemini.apiKey } : {}) };
+    } else if (activeProvider === "openrouter") {
+      // Blank model retains the saved model (or the server default).
+      patch.openrouter = {
+        ...(openrouter.model.trim() ? { model: openrouter.model.trim() } : {}),
+        ...(openrouter.apiKey ? { apiKey: openrouter.apiKey } : {}),
+      };
+    } else if (activeProvider === "custom") {
+      // Blank base URL/model/key retain the saved values.
+      patch.custom = {
+        ...(custom.baseUrl.trim() ? { baseUrl: custom.baseUrl.trim() } : {}),
+        ...(custom.model.trim() ? { model: custom.model.trim() } : {}),
+        ...(custom.apiKey ? { apiKey: custom.apiKey } : {}),
+      };
     }
 
     const response = await fetch("/api/admin/ocr-settings", {
@@ -151,7 +182,7 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
       <div className="flex flex-col gap-2">
         <label className="label">Active provider</label>
         <div className="flex flex-col gap-2">
-          {(["tesseract", "mistral", "gemini"] as const).map((provider) => (
+          {(["tesseract", "mistral", "gemini", "openrouter", "custom"] as const).map((provider) => (
             <label key={provider} className="flex items-center gap-3 rounded-md border border-border p-3 has-[:checked]:border-accent has-[:checked]:bg-accent/5">
               <input
                 type="radio"
@@ -166,6 +197,8 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
                   {provider === "tesseract" && "Tesseract (browser-local)"}
                   {provider === "mistral" && "Mistral OCR"}
                   {provider === "gemini" && "Gemini"}
+                  {provider === "openrouter" && "OpenRouter"}
+                  {provider === "custom" && "Custom OpenAI-compatible endpoint"}
                 </span>
                 <span className="text-xs text-muted-foreground">{configuredStatus(provider)}</span>
               </div>
@@ -257,6 +290,143 @@ export function OcrSettingsForm({ initial }: { initial: SanitizedConfig }) {
               autoComplete="off"
             />
             <p className="help-text">Leave blank to keep the existing key. Get a key from https://aistudio.google.com/apikey</p>
+          </div>
+        </div>
+      )}
+
+      {/* OpenRouter fields */}
+      {activeProvider === "openrouter" && (
+        <div className="flex flex-col gap-2 rounded-md border border-border p-4">
+          <p className="text-sm font-medium">OpenRouter credentials</p>
+          <p className="help-text">
+            Uses the OpenRouter OpenAI-compatible Chat Completions API for both passes: a
+            vision-capable model transcribes each page, then extracts structured recipe JSON.
+            Your OpenRouter account needs credits; see{" "}
+            <code className="rounded bg-muted px-1">docs/OCR-SETUP.md</code>.
+          </p>
+          <div>
+            <label htmlFor="openrouter-model" className="label">
+              Model (pass 1 + pass 2)
+            </label>
+            <input
+              id="openrouter-model"
+              type="text"
+              className="input"
+              placeholder={`${DEFAULT_OPENROUTER_MODEL} (default)`}
+              value={openrouter.model}
+              onChange={(e) => setOpenRouter({ ...openrouter, model: e.target.value })}
+              autoComplete="off"
+            />
+            <p className="help-text">
+              Leave blank to keep the saved model (default{" "}
+              <code className="rounded bg-muted px-1">{DEFAULT_OPENROUTER_MODEL}</code>). The model
+              must accept image input. Browse model ids at https://openrouter.ai/models.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="openrouter-api-key" className="label">
+              API Key
+            </label>
+            <input
+              id="openrouter-api-key"
+              type="password"
+              className="input"
+              placeholder={config.configured.openrouter ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)" : "Enter OpenRouter API key"}
+              value={openrouter.apiKey}
+              onChange={(e) => setOpenRouter({ ...openrouter, apiKey: e.target.value })}
+              autoComplete="off"
+            />
+            <p className="help-text">
+              Leave blank to keep the existing key. Create a key at https://openrouter.ai/keys and
+              add credits at https://openrouter.ai/settings/credits
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Custom OpenAI-compatible endpoint fields */}
+      {activeProvider === "custom" && (
+        <div className="flex flex-col gap-2 rounded-md border border-border p-4">
+          <p className="text-sm font-medium">Custom OpenAI-compatible endpoint</p>
+          <p className="help-text">
+            Point Marcia Recipe at a local AI server (Ollama, LM Studio) or any unlisted
+            OpenAI-compatible Chat Completions service. Both passes use the same vision-capable
+            model. Plain <code className="rounded bg-muted px-1">http://</code> is only allowed for
+            localhost or private-network addresses; remote endpoints must use{" "}
+            <code className="rounded bg-muted px-1">https://</code>.
+          </p>
+          <div>
+            <label htmlFor="custom-base-url" className="label">
+              Base URL
+            </label>
+            <input
+              id="custom-base-url"
+              type="url"
+              className="input"
+              placeholder={
+                config.configured.custom
+                  ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)"
+                  : "http://localhost:11434/v1"
+              }
+              value={custom.baseUrl}
+              onChange={(e) => setCustom({ ...custom, baseUrl: e.target.value })}
+              autoComplete="off"
+            />
+            <p className="help-text">
+              Include the API path, for example{" "}
+              <code className="rounded bg-muted px-1">http://localhost:11434/v1</code> (Ollama) or{" "}
+              <code className="rounded bg-muted px-1">http://localhost:1234/v1</code> (LM Studio).
+              Leave blank to keep the saved base URL.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="custom-model" className="label">
+              Model (pass 1 + pass 2)
+            </label>
+            <input
+              id="custom-model"
+              type="text"
+              className="input"
+              placeholder={
+                config.configured.custom
+                  ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)"
+                  : "qwen2.5vl:7b"
+              }
+              value={custom.model}
+              onChange={(e) => setCustom({ ...custom, model: e.target.value })}
+              autoComplete="off"
+            />
+            <p className="help-text">
+              Exact model name loaded in your server; it must accept image input (for Ollama, pull a
+              vision model such as <code className="rounded bg-muted px-1">qwen2.5vl</code> or{" "}
+              <code className="rounded bg-muted px-1">llava</code>). Leave blank to keep the saved
+              model.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="custom-api-key" className="label">
+              API Key (optional)
+            </label>
+            <input
+              id="custom-api-key"
+              type="password"
+              className="input"
+              placeholder={
+                config.configured.custom
+                  ? "Leave blank to keep the existing key (if any)"
+                  : "Optional — not needed for local Ollama/LM Studio"
+              }
+              value={custom.apiKey}
+              onChange={(e) => setCustom({ ...custom, apiKey: e.target.value })}
+              autoComplete="off"
+            />
+            <p className="help-text">
+              Sent as an <code className="rounded bg-muted px-1">Authorization: Bearer</code> header
+              when set. Local servers usually need no key. The custom endpoint is called directly
+              from this server (not through the SSRF-safe URL fetcher) so local-network AI servers
+              work — only configure an endpoint you trust. See{" "}
+              <code className="rounded bg-muted px-1">docs/OCR-SETUP.md</code>.
+            </p>
           </div>
         </div>
       )}
