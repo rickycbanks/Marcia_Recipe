@@ -91,7 +91,7 @@ function materializeDraft(draft: RecipeDraft, base: Partial<Recipe> & { id: stri
     bookTitle: draft.bookTitle,
     bookAuthor: draft.bookAuthor,
     bookPage: draft.bookPage,
-    ingredients: draft.ingredients.map((ingredient, order) => ({ id: newId(), order, ...ingredient })),
+    ingredients: draft.ingredients.map((ingredient, order) => ({ ...ingredient, id: newId(), order })),
     steps: draft.steps.map((text, order) => ({ id: newId(), order, text })),
     notesMarkdown: draft.notesMarkdown,
     media: base.media ?? [],

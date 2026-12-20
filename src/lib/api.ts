@@ -49,7 +49,10 @@ export async function parseBody<T>(request: Request, schema: ZodType<T>): Promis
   }
   const result = schema.safeParse(raw);
   if (!result.success) {
-    throw badRequest(result.error.issues[0]?.message ?? "Invalid request body");
+    const issue = result.error.issues[0];
+    const path = issue?.path.map(String).join(".");
+    const message = issue?.message ?? "Invalid request body";
+    throw badRequest(issue && path ? `${path}: ${message}` : message);
   }
   return result.data;
 }
