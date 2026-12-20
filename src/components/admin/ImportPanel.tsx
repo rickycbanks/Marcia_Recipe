@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { preprocessImageForOcr } from "@/lib/imports/preprocess";
 import { OCR_LIMITS } from "@/lib/validation/constants";
+import type { StagedMediaItem } from "./StagedMediaManager";
 
 /**
  * Owner import panel:
@@ -41,15 +42,19 @@ interface StagedPage {
 
 interface Props {
   onImport: (draft: ImportedDraft) => void;
+  /** Accept a server-staged recipe photo (URL import) into the editor's photo list. */
+  onImportImage: (item: StagedMediaItem) => void;
 }
 
 let stagedPageSeq = 0;
 
-export function ImportPanel({ onImport }: Props) {
+export function ImportPanel({ onImport, onImportImage }: Props) {
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [importedImage, setImportedImage] = useState<StagedMediaItem | null>(null);
   const [ocrCapability, setOcrCapability] = useState<OcrCapability | null>(null);
   const [staged, setStaged] = useState<StagedPage[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -86,6 +91,15 @@ export function ImportPanel({ onImport }: Props) {
     };
   }, []);
 
+  const discardStagedImage = async (id: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`/api/recipes/media/stage/${id}`, { method: "DELETE" });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  };
+
   const importFromUrl = async () => {
     if (!url.trim()) return;
     setBusy(true);
@@ -98,21 +112,54 @@ export function ImportPanel({ onImport }: Props) {
         body: JSON.stringify({ url: url.trim() }),
       });
       const body = (await response.json().catch(() => null)) as
-        | ({ draft: ImportedDraft; strategy: string } & { error?: string })
+        | ({
+            draft: ImportedDraft;
+            strategy: string;
+            image?: StagedMediaItem | null;
+            notices?: string[];
+          } & { error?: string })
         | null;
       if (!response.ok || !body || !("draft" in body)) {
         setError(body?.error ?? "Import failed.");
         setStatus(null);
         return;
       }
+      const nextImage = body.image ?? null;
+      if (importedImage && importedImage.id !== nextImage?.id) {
+        void discardStagedImage(importedImage.id);
+      }
+      setImportedImage(nextImage);
       onImport(body.draft);
-      setStatus(`Imported via ${body.strategy}. Review below, then save.`);
+      const photoNote = nextImage ? " A photo from the source page is ready below — use or discard it." : "";
+      const noticeNote = body.notices?.length ? ` ${body.notices.join(" ")}` : "";
+      setStatus(`Imported via ${body.strategy}. Review below, then save.${photoNote}${noticeNote}`);
     } catch {
       setError("Import failed.");
       setStatus(null);
     } finally {
       setBusy(false);
     }
+  };
+
+  const acceptImportedImage = () => {
+    if (!importedImage) return;
+    onImportImage(importedImage);
+    setImportedImage(null);
+    setStatus("Recipe photo added to the Photos section below.");
+  };
+
+  const discardImportedImage = async () => {
+    if (!importedImage) return;
+    setImageBusy(true);
+    setError(null);
+    const ok = await discardStagedImage(importedImage.id);
+    setImageBusy(false);
+    if (!ok) {
+      setError("Could not discard the imported photo.");
+      return;
+    }
+    setImportedImage(null);
+    setStatus("Imported photo discarded.");
   };
 
   /** Stage selected photos as pages, enforcing the page-count limit. */
@@ -395,6 +442,41 @@ export function ImportPanel({ onImport }: Props) {
           ) : null}
         </div>
       </div>
+
+      {importedImage ? (
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={`/api/recipes/media/stage/${importedImage.id}/preview`}
+            alt={importedImage.alt || "Recipe photo from the source page"}
+            className="h-28 w-full rounded-lg border border-border object-cover sm:w-44"
+          />
+          <div className="flex flex-1 flex-col gap-2">
+            <p className="text-sm font-medium">Photo found on the source page</p>
+            <p className="help-text">
+              Keep it to attach it when you create the recipe, or discard it. ({importedImage.width}×{importedImage.height})
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={acceptImportedImage}
+                disabled={busy || imageBusy}
+              >
+                Use photo
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void discardImportedImage()}
+                disabled={busy || imageBusy}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {status ? <p className="text-sm text-muted-foreground">{status}</p> : null}
       {error ? (

@@ -230,6 +230,11 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
     }));
   };
 
+  const applyImportedImage = (item: StagedMediaItem) => {
+    setDirty(true);
+    setStagedMedia((current) => (current.some((existing) => existing.id === item.id) ? current : [...current, item]));
+  };
+
   const buildPayload = () => ({
     ...(form.slug ? { slug: form.slug.trim() } : {}),
     title: form.title.trim(),
@@ -393,7 +398,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
   return (
     <form onSubmit={onSubmit} className="recipe-editor flex min-w-0 flex-col gap-6">
       {!isEdit ? (
-        <ImportPanel onImport={applyImport} />
+        <ImportPanel onImport={applyImport} onImportImage={applyImportedImage} />
       ) : null}
 
       {topError ? (
@@ -991,7 +996,15 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
       </div>
 
       {isEdit && initial.id ? <MediaManager recipeId={initial.id} media={initial.media} onBusyChange={setMediaBusy} disabled={busy} /> : null}
-      {!isEdit ? <StagedMediaManager onBusyChange={setMediaBusy} disabled={busy} onItemsChange={setStagedMedia} onDirty={() => setDirty(true)} /> : null}
+      {!isEdit ? (
+        <StagedMediaManager
+          onBusyChange={setMediaBusy}
+          disabled={busy}
+          onItemsChange={setStagedMedia}
+          onDirty={() => setDirty(true)}
+          externalItems={stagedMedia}
+        />
+      ) : null}
 
       <div className="form-action-bar flex flex-wrap items-center justify-between gap-3 rounded-t-xl">
         <div className="flex flex-wrap gap-3">
