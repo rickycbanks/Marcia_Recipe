@@ -145,6 +145,14 @@ export function TagInput({
               setQuery(val);
               setOpen(true);
             }}
+            onBlur={() => {
+              // Commit a pending tag if the user leaves the field without
+              // pressing Enter first (e.g. clicking Save directly).
+              if (query.trim()) {
+                addTag(query);
+                setQuery("");
+              }
+            }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
           />

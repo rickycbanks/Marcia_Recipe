@@ -100,6 +100,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
   const [dragOverStep, setDragOverStep] = useState<number | null>(null);
   const ingredientRefs = useRef<(HTMLInputElement | null)[]>([]);
   const stepRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
   const priorSuggestionsRef = useRef<{
     categories: string[];
     tags: string[];
@@ -260,9 +261,24 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
     ...(!isEdit ? { stagedMedia: stagedMedia.map((media) => media.id) } : {}),
   });
 
+  const revealError = () => {
+    // The banner only exists after the error state renders; wait a frame so
+    // focusing and scrolling target the visible element.
+    requestAnimationFrame(() => {
+      const el = errorBannerRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "center" });
+    });
+  };
+
   const validateClient = (): boolean => {
     const errors: Record<string, string> = {};
     let firstMessage: string | null = null;
+    const addError = (path: string, message: string) => {
+      if (!errors[path]) errors[path] = message;
+      if (!firstMessage) firstMessage = message;
+    };
 
     // Pre-zod: flag nonblank quantity fields that are not valid numbers or fractions.
     for (let idx = 0; idx < form.ingredients.length; idx++) {
@@ -270,9 +286,36 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
       if (isBlankIngredient(row)) continue;
       const qty = row.quantity.trim();
       if (qty && parseQuantityInput(qty) === null) {
-        const path = `ingredients.${idx}.quantity`;
-        errors[path] = "Enter a valid number or fraction (e.g. 1/2, 1.5, ¾)";
-        if (!firstMessage) firstMessage = errors[path];
+        addError(`ingredients.${idx}.quantity`, "Enter a valid number or fraction (e.g. 1/2, 1.5, ¾)");
+      }
+    }
+
+    // Pre-zod: numeric inputs must be non-negative (previously enforced by
+    // native HTML5 constraint validation). Invalid values would otherwise be
+    // silently coerced to null by the payload builders.
+    const checkNonNegative = (path: string, label: string, values: string[]) => {
+      for (const raw of values) {
+        const trimmed = raw.trim();
+        if (!trimmed) continue;
+        const n = Number(trimmed);
+        if (!Number.isFinite(n) || n < 0) {
+          addError(path, `${label} must be a non-negative number`);
+          return;
+        }
+      }
+    };
+    checkNonNegative("prepMinutes", "Prep time", [form.prepHours, form.prepMinutes]);
+    checkNonNegative("cookMinutes", "Cook time", [form.cookHours, form.cookMinutes]);
+    if (form.servings.trim()) {
+      const n = Number(form.servings.trim());
+      if (!Number.isFinite(n) || n <= 0) {
+        addError("servings", "Servings must be greater than 0");
+      }
+    }
+    if (form.bookPage.trim()) {
+      const n = Number(form.bookPage.trim());
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) {
+        addError("bookPage", "Book page must be a positive whole number");
       }
     }
 
@@ -289,6 +332,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       setTopError(firstMessage ?? "Please fix the highlighted fields before saving.");
+      revealError();
       return false;
     }
     setFieldErrors({});
@@ -302,53 +346,60 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
     setBusy(true);
     setTopError(null);
     const payload = buildPayload();
-    const response = await fetch(isEdit ? `/api/recipes/${initial.id}` : "/api/recipes", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    setBusy(false);
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setTopError(body?.error ?? "Could not save the recipe.");
-      return;
-    }
-    // Optimistically merge newly-entered values into the local suggestion
-    // state so the next editor open instantly suggests them.
-    setSuggestions((prev) => {
-      if (!prev) return prev;
-      const merge = (existing: string[], incoming: string[]) => {
-        const merged = new Set(existing.map((v) => v.toLowerCase()));
-        const result = [...existing];
-        for (const v of incoming) {
-          const key = v.trim().toLowerCase();
-          if (key && !merged.has(key)) {
-            merged.add(key);
-            result.push(v.trim());
-          }
-        }
-        return result.sort((a, b) => a.localeCompare(b));
-      };
-      const cat = form.category.trim();
-      const bookT = form.bookTitle.trim();
-      const bookA = form.bookAuthor.trim();
-      return {
-        categories: cat ? merge(prev.categories, [cat]) : prev.categories,
-        tags: merge(prev.tags, form.tags),
-        bookTitles: bookT ? merge(prev.bookTitles, [bookT]) : prev.bookTitles,
-        bookAuthors: bookA ? merge(prev.bookAuthors, [bookA]) : prev.bookAuthors,
-      };
-    });
-    if (!isEdit) {
-      const created = (await response.json()) as { id?: string };
-      if (created.id) {
-        router.push(`/admin/recipes/${created.id}/edit#photos`);
-        router.refresh();
+    try {
+      const response = await fetch(isEdit ? `/api/recipes/${initial.id}` : "/api/recipes", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        setTopError(body?.error ?? "Could not save the recipe.");
+        revealError();
         return;
       }
+      // Optimistically merge newly-entered values into the local suggestion
+      // state so the next editor open instantly suggests them.
+      setSuggestions((prev) => {
+        if (!prev) return prev;
+        const merge = (existing: string[], incoming: string[]) => {
+          const merged = new Set(existing.map((v) => v.toLowerCase()));
+          const result = [...existing];
+          for (const v of incoming) {
+            const key = v.trim().toLowerCase();
+            if (key && !merged.has(key)) {
+              merged.add(key);
+              result.push(v.trim());
+            }
+          }
+          return result.sort((a, b) => a.localeCompare(b));
+        };
+        const cat = form.category.trim();
+        const bookT = form.bookTitle.trim();
+        const bookA = form.bookAuthor.trim();
+        return {
+          categories: cat ? merge(prev.categories, [cat]) : prev.categories,
+          tags: merge(prev.tags, form.tags),
+          bookTitles: bookT ? merge(prev.bookTitles, [bookT]) : prev.bookTitles,
+          bookAuthors: bookA ? merge(prev.bookAuthors, [bookA]) : prev.bookAuthors,
+        };
+      });
+      if (!isEdit) {
+        const created = (await response.json().catch(() => null)) as { id?: string } | null;
+        if (created?.id) {
+          router.push(`/admin/recipes/${created.id}/edit#photos`);
+          router.refresh();
+          return;
+        }
+      }
+      router.push("/admin/recipes");
+      router.refresh();
+    } catch {
+      setTopError("Could not reach the server. Check your connection and try again.");
+      revealError();
+    } finally {
+      setBusy(false);
     }
-    router.push("/admin/recipes");
-    router.refresh();
   };
 
   const onCancel = () => {
@@ -391,13 +442,13 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
   };
 
   return (
-    <form onSubmit={onSubmit} className="recipe-editor flex min-w-0 flex-col gap-6">
+    <form onSubmit={onSubmit} noValidate className="recipe-editor flex min-w-0 flex-col gap-6">
       {!isEdit ? (
         <ImportPanel onImport={applyImport} />
       ) : null}
 
       {topError ? (
-        <div role="alert" className="card border-l-4 border-l-danger p-4">
+        <div ref={errorBannerRef} tabIndex={-1} role="alert" className="card border-l-4 border-l-danger p-4">
           <p className="text-sm font-medium text-danger">{topError}</p>
         </div>
       ) : null}
@@ -806,6 +857,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
               value={row.name}
               onChange={(e) => setIngredient(index, "name", e.target.value)}
               onKeyDown={(e) => handleIngredientKeyDown(index, "name", e)}
+              aria-invalid={!!fieldError(`ingredients.${index}.name`)}
               aria-describedby={errorId(`ingredients.${index}.name`)}
             />
             <input
@@ -848,7 +900,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
               <p className="help-text w-full text-danger" id={`error-ingredients-${index}-quantity`}>{fieldError(`ingredients.${index}.quantity`)}</p>
             ) : null}
             {fieldError(`ingredients.${index}.name`) ? (
-              <p className="help-text w-full text-danger">{fieldError(`ingredients.${index}.name`)}</p>
+              <p className="help-text w-full text-danger" id={`error-ingredients-${index}-name`}>{fieldError(`ingredients.${index}.name`)}</p>
             ) : null}
           </div>
         ))}
@@ -963,7 +1015,7 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
               </button>
             </div>
             {fieldError(`steps.${index}`) ? (
-              <p className="help-text w-full text-danger">{fieldError(`steps.${index}`)}</p>
+              <p className="help-text w-full text-danger" id={`error-steps-${index}`}>{fieldError(`steps.${index}`)}</p>
             ) : null}
           </div>
         ))}
@@ -1002,6 +1054,11 @@ export function RecipeEditor({ initial }: { initial: RecipeEditorInitial }) {
             Cancel
           </button>
         </div>
+        {topError ? (
+          <p aria-live="polite" className="text-sm font-medium text-danger" data-testid="save-error">
+            {topError}
+          </p>
+        ) : null}
         {dirty ? <span className="text-xs text-muted-foreground">Unsaved changes</span> : null}
       </div>
     </form>
