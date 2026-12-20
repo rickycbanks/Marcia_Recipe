@@ -21,6 +21,16 @@
 - **OCR import**: `/admin` → Import panel → select one or more recipe pages (multi-page recipes are recognized in page order) → arrange and remove pages → Recognize → review the extracted draft → save
 - Imports and OCR **never** save directly — you always review a draft first
 
+## Printing a recipe
+
+- On any recipe page, click **Print view** to open `/recipes/<slug>/print` in a new tab
+- The print view strips the site header, navigation, and footer and shows only the recipe:
+  title, category/tags, description, prep/cook/total time, servings, difficulty, ingredients,
+  numbered instructions, and notes
+- Click the **Print** button to open the browser print dialog — the button is hidden on paper
+- The print view uses the same visibility rules as the normal recipe page: restricted recipes
+  return not found unless you are allowed to view them
+
 ## Inviting guests
 
 1. `/admin/invitations` → New invitation
