@@ -255,3 +255,9 @@
   .recipe-editor fieldset > div > p { grid-column: 1 / -1; }
   .recipe-editor fieldset button[aria-label] { min-width: 44px; }
 }
+
+/* Cooking mode: keep step-navigation targets larger than the mobile floor. */
+.cooking-mode-nav {
+  min-height: 3.5rem;
+  font-size: 1.125rem;
+}
