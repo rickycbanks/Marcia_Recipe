@@ -18,6 +18,10 @@
 
 - **Manual**: `/admin/recipes/new` — fill in title, ingredients, steps, notes, media, visibility
 - **URL import**: `/admin` → Import panel → paste a recipe URL → review the draft → save
+  - URL import also tries to fetch a photo from the source page (structured recipe image first,
+    then Open Graph/Twitter image, then large in-content photos). If one is found, it appears as a
+    preview in the Import panel; click **Use photo** to attach it to the recipe on save or
+    **Discard** to ignore it. A missing or failed photo never blocks the import.
 - **OCR import**: `/admin` → Import panel → select one or more recipe pages (multi-page recipes are recognized in page order) → arrange and remove pages → Recognize → review the extracted draft → save
 - Imports and OCR **never** save directly — you always review a draft first
 
