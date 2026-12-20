@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
+import { CookingMode } from "@/components/CookingMode";
 import { IngredientList } from "@/components/IngredientList";
 import { MarkdownView } from "@/components/MarkdownView";
 import { getSessionAccount } from "@/lib/authorization/guards";
@@ -63,6 +64,7 @@ export default async function RecipeDetailPage({ params }: Props) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <h1 className="font-display text-4xl font-bold leading-tight">{recipe.title}</h1>
           <div className="flex w-full shrink-0 flex-wrap items-start gap-2 sm:w-auto">
+            <CookingMode title={recipe.title} ingredients={recipe.ingredients} steps={recipe.steps} />
             {hasCapability(account, "recipes.manage") ? (
               <Link href="/admin/recipes/new" className="btn-primary">
                 + New recipe
@@ -73,6 +75,14 @@ export default async function RecipeDetailPage({ params }: Props) {
                 Edit
               </Link>
             ) : null}
+            <Link
+              href={`/recipes/${recipe.slug}/print`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary shrink-0"
+            >
+              Print view
+            </Link>
             <a href={`/api/recipes/${recipe.id}/export`} className="btn-secondary shrink-0">
               Export
             </a>

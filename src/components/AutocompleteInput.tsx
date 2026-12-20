@@ -61,7 +61,9 @@ export function AutocompleteInput({
     <Combobox
       value={value}
       onChange={(v) => {
-        onChange(v ?? "");
+        const next = v ?? "";
+        setQuery(next);
+        onChange(next);
         setOpen(false);
       }}
       onClose={() => setOpen(false)}
@@ -81,7 +83,11 @@ export function AutocompleteInput({
           displayValue={(v: string) => v}
           onFocus={() => setOpen(true)}
           onChange={(e) => {
-            setQuery(e.target.value);
+            const next = e.target.value;
+            setQuery(next);
+            // Forward hand-typed text so it reaches form state (not only when
+            // a suggestion option is picked).
+            onChange(next);
             setOpen(true);
           }}
         />

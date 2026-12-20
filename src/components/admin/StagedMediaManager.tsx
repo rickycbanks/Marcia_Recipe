@@ -23,11 +23,36 @@ interface Props {
   disabled?: boolean;
   onItemsChange: (items: StagedMediaItem[]) => void;
   onDirty: () => void;
+  /** Server-staged items created elsewhere (for example URL-import photos). */
+  externalItems?: StagedMediaItem[];
 }
 
-export function StagedMediaManager({ onItemsChange, onDirty, onBusyChange, disabled }: Props) {
+function isObjectUrl(url: string): boolean {
+  return url.startsWith("blob:");
+}
+
+function stagedPreviewUrl(id: string): string {
+  return `/api/recipes/media/stage/${id}/preview`;
+}
+
+function toStagedMediaItem(item: LocalStagedMediaItem): StagedMediaItem {
+  return {
+    id: item.id,
+    fileName: item.fileName,
+    alt: item.alt,
+    width: item.width,
+    height: item.height,
+    bytes: item.bytes,
+    isPrimary: item.isPrimary,
+    createdAt: item.createdAt,
+  };
+}
+
+export function StagedMediaManager({ onItemsChange, onDirty, onBusyChange, disabled, externalItems }: Props) {
   const itemsRef = useRef<LocalStagedMediaItem[]>([]);
-  const [items, setItems] = useState<LocalStagedMediaItem[]>([]);
+  const [items, setItems] = useState<LocalStagedMediaItem[]>(() =>
+    (externalItems ?? []).map((item) => ({ ...item, previewUrl: stagedPreviewUrl(item.id) })),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,8 +61,23 @@ export function StagedMediaManager({ onItemsChange, onDirty, onBusyChange, disab
   }, [items]);
 
   useEffect(() => {
+    if (!externalItems || externalItems.length === 0) return;
+    const existing = new Set(itemsRef.current.map((item) => item.id));
+    const additions = externalItems
+      .filter((item) => !existing.has(item.id))
+      .map((item) => ({ ...item, previewUrl: stagedPreviewUrl(item.id) }));
+    if (additions.length === 0) return;
+    const next = [...itemsRef.current, ...additions];
+    itemsRef.current = next;
+    setItems(next);
+    onItemsChange(next.map(toStagedMediaItem));
+  }, [externalItems, onItemsChange]);
+
+  useEffect(() => {
     return () => {
-      itemsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      itemsRef.current.forEach((item) => {
+        if (isObjectUrl(item.previewUrl)) URL.revokeObjectURL(item.previewUrl);
+      });
     };
   }, []);
 
@@ -69,7 +109,7 @@ export function StagedMediaManager({ onItemsChange, onDirty, onBusyChange, disab
         setError("Could not remove the image.");
         return;
       }
-      URL.revokeObjectURL(item.previewUrl);
+      if (isObjectUrl(item.previewUrl)) URL.revokeObjectURL(item.previewUrl);
       const next = itemsRef.current.filter((currentItem) => currentItem.id !== item.id);
       itemsRef.current = next;
       setItems(next);

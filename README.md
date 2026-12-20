@@ -88,7 +88,7 @@ the full guide.
 | [`docs/DEV-ENV.md`](docs/DEV-ENV.md) | Portable distrobox dev environment (Fedora + Node.js 22) |
 | [`docs/ORACLE_CLOUD.md`](docs/ORACLE_CLOUD.md) | Step-by-step Oracle Cloud Always Free deployment |
 | [`docs/USAGE.md`](docs/USAGE.md) | First run, adding recipes, inviting guests, meal planning, backups |
-| [`docs/OCR-SETUP.md`](docs/OCR-SETUP.md) | Cloud OCR providers (Tesseract, Mistral, Gemini) and keyring setup |
+| [`docs/OCR-SETUP.md`](docs/OCR-SETUP.md) | OCR providers (Tesseract, Mistral, Gemini, OpenRouter, custom OpenAI-compatible) and keyring setup |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Security and privacy design notes |
 | [`docs/BRANCHES.md`](docs/BRANCHES.md) | Branch system and the public demo instance |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the app is built, what each part is, and why |

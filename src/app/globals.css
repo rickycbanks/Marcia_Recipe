@@ -208,6 +208,40 @@
   input[type="file"] { max-width: 100%; min-width: 0; }
 }
 
+/* -------------------------------- print view ------------------------------- */
+.print-recipe {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+@media print {
+  @page {
+    margin: 1.5cm;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+  .print-recipe {
+    max-width: none;
+    padding: 0;
+  }
+  .print-recipe,
+  .print-recipe * {
+    color: #000 !important;
+  }
+  .print-recipe .badge {
+    background: transparent;
+    padding: 0;
+  }
+  .print-recipe .print-avoid-break,
+  .print-recipe .prose > * {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
 @media (max-width: 639px) {
   .input { font-size: 1rem; }
   .btn-primary, .btn-secondary, .btn-danger { min-height: 44px; }
@@ -220,4 +254,10 @@
   .recipe-editor fieldset > div > div,
   .recipe-editor fieldset > div > p { grid-column: 1 / -1; }
   .recipe-editor fieldset button[aria-label] { min-width: 44px; }
+}
+
+/* Cooking mode: keep step-navigation targets larger than the mobile floor. */
+.cooking-mode-nav {
+  min-height: 3.5rem;
+  font-size: 1.125rem;
 }

@@ -5,7 +5,8 @@
  * encrypted envelope; plaintext is never written. The file is not part of
  * `site.json` and is never exposed via public settings or APIs.
  *
- * Supported providers: tesseract (browser-local), mistral, gemini.
+ * Supported providers: tesseract (browser-local), mistral, gemini,
+ * openrouter, custom (owner-configured OpenAI-compatible endpoint).
  * Legacy providers (veryfi, googleDocumentAi) are read compatibly and
  * resolved to tesseract until an owner saves a new selection.
  *
@@ -24,10 +25,11 @@ import { AppError, badRequest } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { getDataRoot } from "@/lib/storage/dataRoot";
 import { decrypt, encrypt, isKeyringAvailable } from "./ocrCrypto";
+import { normalizeCustomBaseUrl } from "./ocrCustomEndpoint";
 
 /* -------------------------------- schemas -------------------------------- */
 
-export const OCR_PROVIDERS = ["tesseract", "mistral", "gemini"] as const;
+export const OCR_PROVIDERS = ["tesseract", "mistral", "gemini", "openrouter", "custom"] as const;
 export type OcrProvider = (typeof OCR_PROVIDERS)[number];
 
 /**
@@ -61,6 +63,15 @@ export const GEMINI_MODELS = [
 export type GeminiModel = (typeof GEMINI_MODELS)[number];
 export const DEFAULT_GEMINI_MODEL: GeminiModel = "gemini-3-flash-preview";
 
+/**
+ * Default OpenRouter model for both OCR passes. Any vision-capable OpenRouter
+ * model id can be configured in Admin Settings.
+ */
+export const DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
+
+/** Conservative model-id syntax shared by OpenRouter and custom endpoints. */
+const MODEL_NAME_RE = /^[A-Za-z0-9._:/@+-]+$/;
+
 /** Canonical config shape — what is written on save. */
 const canonicalConfigSchema = z.object({
   activeProvider: z.enum(OCR_PROVIDERS),
@@ -74,6 +85,20 @@ const canonicalConfigSchema = z.object({
     .object({
       apiKey: z.string().min(1),
       model: z.enum(GEMINI_MODELS).optional(),
+    })
+    .optional(),
+  openrouter: z
+    .object({
+      apiKey: z.string().min(1),
+      model: z.string().min(1).optional(),
+    })
+    .optional(),
+  custom: z
+    .object({
+      baseUrl: z.string().min(1),
+      // Optional: local OpenAI-compatible servers often need no key.
+      apiKey: z.string().min(1).optional(),
+      model: z.string().min(1),
     })
     .optional(),
 });
@@ -95,6 +120,16 @@ const legacyReadSchema = z.object({
     .optional(),
   gemini: z
     .object({ apiKey: z.string().min(1), model: z.string().optional() })
+    .optional(),
+  openrouter: z
+    .object({ apiKey: z.string().min(1), model: z.string().optional() })
+    .optional(),
+  custom: z
+    .object({
+      baseUrl: z.string().min(1),
+      apiKey: z.string().optional(),
+      model: z.string().optional(),
+    })
     .optional(),
   // Legacy fields — parsed but not carried forward on save
   googleDocumentAi: z.any().optional(),
@@ -120,7 +155,7 @@ function privateConfigPath(): string {
 
 /** Resolve a raw provider string to a canonical OcrProvider. */
 function resolveProvider(raw: string): OcrProvider {
-  if (raw === "mistral" || raw === "gemini" || raw === "tesseract") return raw;
+  if ((OCR_PROVIDERS as readonly string[]).includes(raw)) return raw as OcrProvider;
   // Legacy providers (veryfi, googleDocumentAi) resolve to tesseract
   logger.info("Legacy OCR provider resolved to tesseract", { legacyProvider: raw });
   return "tesseract";
@@ -145,6 +180,36 @@ function resolveGeminiModel(raw: string | undefined | null): GeminiModel {
   if (raw && (GEMINI_MODELS as readonly string[]).includes(raw)) return raw as GeminiModel;
   if (raw) logger.warn("Unknown Gemini model resolved to default", { model: raw });
   return DEFAULT_GEMINI_MODEL;
+}
+
+/** Validate a newly submitted model name; blank falls back to `fallback`. */
+function normalizeModelName(raw: string | undefined | null, fallback: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return fallback;
+  if (trimmed.length > 200 || !MODEL_NAME_RE.test(trimmed)) {
+    throw badRequest(
+      "Model name contains unsupported characters. Use a model id such as google/gemini-2.5-flash or qwen2.5vl:7b.",
+    );
+  }
+  return trimmed;
+}
+
+/** Leniently resolve a stored OpenRouter model; unknown/missing → default. */
+function resolveOpenRouterModel(raw: string | undefined | null): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return DEFAULT_OPENROUTER_MODEL;
+  if (trimmed.length > 200 || !MODEL_NAME_RE.test(trimmed)) {
+    logger.warn("Invalid stored OpenRouter model resolved to default");
+    return DEFAULT_OPENROUTER_MODEL;
+  }
+  return trimmed;
+}
+
+/** Leniently resolve a stored custom model; invalid/missing → empty string. */
+function resolveCustomModel(raw: string | undefined | null): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed.length > 200 || !MODEL_NAME_RE.test(trimmed)) return "";
+  return trimmed;
 }
 
 /* -------------------------------- read ----------------------------------- */
@@ -199,6 +264,20 @@ async function readEncryptedFile(): Promise<PrivateOcrConfig | null> {
             model: resolveGeminiModel(legacy.data.gemini.model),
           }
         : undefined,
+      openrouter: legacy.data.openrouter
+        ? {
+            apiKey: legacy.data.openrouter.apiKey,
+            model: resolveOpenRouterModel(legacy.data.openrouter.model),
+          }
+        : undefined,
+      custom:
+        legacy.data.custom && resolveCustomModel(legacy.data.custom.model)
+          ? {
+              baseUrl: legacy.data.custom.baseUrl,
+              ...(legacy.data.custom.apiKey ? { apiKey: legacy.data.custom.apiKey } : {}),
+              model: resolveCustomModel(legacy.data.custom.model),
+            }
+          : undefined,
     };
   }
 
@@ -271,6 +350,10 @@ function isProviderConfigured(config: PrivateOcrConfig, provider: OcrProvider): 
       return !!config.mistral?.apiKey;
     case "gemini":
       return !!config.gemini?.apiKey;
+    case "openrouter":
+      return !!config.openrouter?.apiKey;
+    case "custom":
+      return !!config.custom?.baseUrl && !!config.custom?.model;
   }
 }
 
@@ -284,6 +367,8 @@ export async function getSanitizedOcrConfig(): Promise<SanitizedOcrConfig> {
     tesseract: true,
     mistral: isProviderConfigured(config, "mistral"),
     gemini: isProviderConfigured(config, "gemini"),
+    openrouter: isProviderConfigured(config, "openrouter"),
+    custom: isProviderConfigured(config, "custom"),
   };
 
   return {
@@ -305,6 +390,17 @@ export interface MistralSecrets {
 export interface GeminiSecrets {
   apiKey: string;
   model: GeminiModel;
+}
+
+export interface OpenRouterSecrets {
+  apiKey: string;
+  model: string;
+}
+
+export interface CustomSecrets {
+  baseUrl: string;
+  apiKey: string | null;
+  model: string;
 }
 
 export async function getMistralSecrets(): Promise<MistralSecrets | null> {
@@ -329,6 +425,30 @@ export async function getGeminiSecrets(): Promise<GeminiSecrets | null> {
   return null;
 }
 
+export async function getOpenRouterSecrets(): Promise<OpenRouterSecrets | null> {
+  const config = await readEncryptedFile();
+  if (config?.openrouter?.apiKey) {
+    return {
+      apiKey: config.openrouter.apiKey,
+      model: resolveOpenRouterModel(config.openrouter.model),
+    };
+  }
+  return null;
+}
+
+export async function getCustomSecrets(): Promise<CustomSecrets | null> {
+  const config = await readEncryptedFile();
+  const custom = config?.custom;
+  if (!custom) return null;
+  const model = resolveCustomModel(custom.model);
+  if (!custom.baseUrl || !model) return null;
+  return {
+    baseUrl: normalizeCustomBaseUrl(custom.baseUrl),
+    apiKey: custom.apiKey ?? null,
+    model,
+  };
+}
+
 /* -------------------------------- save ----------------------------------- */
 
 /**
@@ -340,6 +460,8 @@ export async function savePrivateOcrConfig(patch: {
   activeProvider?: OcrProvider;
   mistral?: { apiKey?: string; extractionModel?: MistralExtractionModel } | null;
   gemini?: { apiKey?: string; model?: GeminiModel } | null;
+  openrouter?: { apiKey?: string; model?: string } | null;
+  custom?: { baseUrl?: string; apiKey?: string; model?: string } | null;
 }): Promise<void> {
   const existing = await getConfigOrDefaults();
   const merged: PrivateOcrConfig = {
@@ -367,6 +489,57 @@ export async function savePrivateOcrConfig(patch: {
     merged.gemini = existing.gemini;
   }
 
+  if (patch.openrouter !== undefined && patch.openrouter !== null) {
+    const apiKey = patch.openrouter.apiKey || existing.openrouter?.apiKey || "";
+    if (apiKey) {
+      merged.openrouter = {
+        apiKey,
+        model: normalizeModelName(
+          patch.openrouter.model ?? existing.openrouter?.model,
+          resolveOpenRouterModel(existing.openrouter?.model),
+        ),
+      };
+    } else {
+      // Nothing to store yet — activation check below reports what is missing.
+      merged.openrouter = existing.openrouter;
+    }
+  } else {
+    merged.openrouter = existing.openrouter;
+  }
+
+  if (patch.custom !== undefined && patch.custom !== null) {
+    const baseUrl = patch.custom.baseUrl?.trim()
+      ? normalizeCustomBaseUrl(patch.custom.baseUrl)
+      : existing.custom?.baseUrl ?? "";
+    const model = patch.custom.model?.trim()
+      ? normalizeModelName(patch.custom.model, resolveCustomModel(existing.custom?.model))
+      : resolveCustomModel(existing.custom?.model);
+    const apiKey =
+      patch.custom.apiKey && patch.custom.apiKey.trim()
+        ? patch.custom.apiKey.trim()
+        : existing.custom?.apiKey;
+
+    // Store only a complete custom endpoint so later config reads stay valid
+    // (the activation check below rejects activating an incomplete one).
+    if (baseUrl && model) {
+      merged.custom = {
+        baseUrl,
+        model,
+        ...(apiKey ? { apiKey } : {}),
+      };
+    } else {
+      merged.custom =
+        existing.custom && existing.custom.baseUrl && resolveCustomModel(existing.custom.model)
+          ? existing.custom
+          : undefined;
+    }
+  } else {
+    merged.custom =
+      existing.custom && existing.custom.baseUrl && resolveCustomModel(existing.custom.model)
+        ? existing.custom
+        : undefined;
+  }
+
   // Apply active provider change
   if (patch.activeProvider) merged.activeProvider = patch.activeProvider;
 
@@ -374,7 +547,19 @@ export async function savePrivateOcrConfig(patch: {
   // Return an actionable 4xx error so the owner knows what is missing, rather
   // than silently downgrading to Tesseract and claiming success.
   if (merged.activeProvider !== "tesseract" && !isProviderConfigured(merged, merged.activeProvider)) {
+    if (merged.activeProvider === "custom") {
+      throw badRequest(
+        "Cannot activate Custom endpoint: a base URL and model name are required. " +
+          "Set the base URL (for example http://localhost:11434/v1) and model, or select Tesseract.",
+      );
+    }
     const providerLabel = merged.activeProvider === "mistral" ? "Mistral" : "Gemini";
+    if (merged.activeProvider === "openrouter") {
+      throw badRequest(
+        "Cannot activate OpenRouter: a valid API key is required. " +
+          "Provide an OpenRouter API key from https://openrouter.ai/keys in the OCR settings, or select Tesseract.",
+      );
+    }
     throw badRequest(
       `Cannot activate ${providerLabel}: a valid API key is required. ` +
         `Please provide a ${providerLabel} API key in the OCR settings, or select Tesseract.`,

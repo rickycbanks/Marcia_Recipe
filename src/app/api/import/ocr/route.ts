@@ -31,5 +31,7 @@ export const GET = apiHandler(async () => {
     activeProvider,
     mistralEnabled: activeProvider === "mistral",
     geminiEnabled: activeProvider === "gemini",
+    openrouterEnabled: activeProvider === "openrouter",
+    customEnabled: activeProvider === "custom",
   });
 });

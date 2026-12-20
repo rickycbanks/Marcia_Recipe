@@ -146,6 +146,29 @@ export async function removeStagedMedia(account: Account, mediaId: string): Prom
 }
 
 /**
+ * Read a staged WebP for owner-only preview (for example, a URL-imported
+ * photo). Re-checks ownership from the sidecar and returns null when the
+ * staged item is missing or already discarded.
+ */
+export async function readStagedMediaFile(account: Account, mediaId: string): Promise<Buffer | null> {
+  ensureOwner(account);
+  const id = assertUuid(mediaId);
+  const sidecarPath = resolveWithin("tmp", "staged-media", `${id}.json`);
+  const sidecar = await readJson(sidecarPath, stagedMediaItemSchema).catch((error) => {
+    logger.warn("Staged media sidecar unreadable; cannot preview", { mediaId: id, error: String(error) });
+    return null;
+  });
+  if (sidecar === null) return null;
+  if (sidecar.ownerAccountId !== account.id) throw forbidden("Staged media does not belong to this account");
+  try {
+    return await readFile(resolveWithin("tmp", "staged-media", `${id}.webp`));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/**
  * Move staged media into a recipe's media directory, building the MediaItem
  * list in order (first attached item becomes primary). Runs under the caller's
  * write lock (createRecipe). Missing/already-cleaned staged items are skipped

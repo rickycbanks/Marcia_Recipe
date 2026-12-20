@@ -18,6 +18,8 @@ export interface FetchOptions {
   timeoutMs?: number;
   maxRedirects?: number;
   allowedContentTypes?: RegExp;
+  /** Override the outgoing Accept header (for example, image downloads). */
+  accept?: string;
   /** Test seam: override DNS resolution. */
   lookupFn?: typeof dnsLookup;
   /** Test seam: override the underlying fetch implementation. */
@@ -29,7 +31,10 @@ export interface FetchedPage {
   finalUrl: string;
   status: number;
   contentType: string;
+  /** UTF-8 decoded body; for binary responses use `buffer` instead. */
   body: string;
+  /** Raw response bytes (bounded by maxBytes), safe for image decoding. */
+  buffer: Buffer;
 }
 
 const DEFAULT_ALLOWED_TYPES = /^(text\/html|application\/xhtml\+xml|text\/plain|text\/markdown)/i;
@@ -151,10 +156,10 @@ function pinnedAgent(lookupFn: typeof dnsLookup): Agent {
   });
 }
 
-async function readBodyWithLimit(response: UndiciResponse, maxBytes: number): Promise<string> {
+async function readBodyWithLimit(response: UndiciResponse, maxBytes: number): Promise<Buffer> {
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (declared > maxBytes) throw payloadTooLarge("Response exceeds the import size limit");
-  if (!response.body) return "";
+  if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let received = 0;
@@ -168,7 +173,7 @@ async function readBodyWithLimit(response: UndiciResponse, maxBytes: number): Pr
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
 }
 
 /** Fetch a URL following (validated) redirects. Every hop re-runs all checks. */
@@ -198,7 +203,7 @@ export async function ssrfSafeFetch(rawUrl: string, options: FetchOptions = {}):
         dispatcher: agent,
         headers: {
           "user-agent": "MarciaRecipe/1.0 (+recipe import; owner-triggered)",
-          accept: "text/html,application/xhtml+xml,text/plain,text/markdown",
+          accept: options.accept ?? "text/html,application/xhtml+xml,text/plain,text/markdown",
         },
       } as Parameters<typeof undiciFetch>[1]);
 
@@ -220,8 +225,15 @@ export async function ssrfSafeFetch(rawUrl: string, options: FetchOptions = {}):
         await response.body?.cancel().catch(() => undefined);
         throw upstreamFetch(`Unsupported content type: ${contentType.split(";")[0] || "unknown"}`);
       }
-      const body = await readBodyWithLimit(response, maxBytes);
-      return { requestedUrl, finalUrl: currentUrl, status: response.status, contentType, body };
+      const buffer = await readBodyWithLimit(response, maxBytes);
+      return {
+        requestedUrl,
+        finalUrl: currentUrl,
+        status: response.status,
+        contentType,
+        body: buffer.toString("utf8"),
+        buffer,
+      };
     }
     throw upstreamFetch("Too many redirects");
   } catch (err) {
